@@ -84,12 +84,16 @@ func (inv Invocation) process(bin string, args, env []string) (Process, error) {
 // forbids network commands, so Edit changes nothing here. AuthFile is the
 // host auth.json; the run home links to it, so a token refresh reaches the
 // host file and the host's config, sessions and logs stay out of the run.
+// ConfigFile, when set, is copied into the run home as config.toml, for
+// example to route codex through a proxy provider. It is a copy because the
+// run home is mounted into a sandbox and the host path is not.
 type Codex struct {
-	Bin      string
-	Model    string
-	Effort   string
-	AuthFile string
-	Sandbox  *Sandbox
+	Bin        string
+	Model      string
+	Effort     string
+	AuthFile   string
+	ConfigFile string
+	Sandbox    *Sandbox
 }
 
 // Name implements CLI.
@@ -103,6 +107,11 @@ func (c Codex) Exec(ctx context.Context, inv Invocation) (string, error) {
 		return "", fmt.Errorf("link codex auth: %w", err)
 	}
 	defer syncAuthBack(link, c.AuthFile)
+	if c.ConfigFile != "" {
+		if err := c.copyConfig(inv.Run.Home); err != nil {
+			return "", err
+		}
+	}
 	last := filepath.Join(inv.Run.Out, "last.json")
 	args := []string{"exec", "--json", "--skip-git-repo-check", "--ephemeral",
 		"--dangerously-bypass-approvals-and-sandbox", "-C", inv.RepoDir, "-o", last,
@@ -132,6 +141,19 @@ func (c Codex) Exec(ctx context.Context, inv Invocation) (string, error) {
 		return string(b), nil
 	}
 	return codexStreamMessage(p.Stdout)
+}
+
+// copyConfig writes the codex config into home. The file may hold a bearer
+// token, so errors name the setting and never the content.
+func (c Codex) copyConfig(home string) error {
+	b, err := os.ReadFile(c.ConfigFile)
+	if err != nil {
+		return fmt.Errorf("read OCR_SERVE_CODEX_CONFIG: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), b, 0o600); err != nil {
+		return fmt.Errorf("write codex config: %w", err)
+	}
+	return nil
 }
 
 // syncAuthBack writes a refreshed token back to the host auth file. Codex
