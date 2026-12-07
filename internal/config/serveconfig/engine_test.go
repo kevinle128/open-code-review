@@ -21,6 +21,7 @@ func TestLoad_CLIEngineSettings(t *testing.T) {
 		EnvSkillDir:         "/opt/ocr-skills/",
 		EnvCLIHome:          "/state/cli",
 		EnvCodexAuth:        "/run/codex/auth.json",
+		EnvCodexConfig:      "/run/codex/config.toml",
 		EnvClaudeSettings:   "/run/claude/settings.json",
 		EnvBatchLines:       "800",
 		EnvBatchFiles:       "10",
@@ -34,7 +35,7 @@ func TestLoad_CLIEngineSettings(t *testing.T) {
 		CodexBin:  "/opt/codex/bin/codex", ClaudeBin: "/opt/claude/versions/2.1.322",
 		CodexModel: "gpt-6.1-sol", ClaudeModel: "claude-sonnet-5-5[1m]", CodexEffort: "medium",
 		SkillDir: "/opt/ocr-skills", Home: "/state/cli",
-		CodexAuth: "/run/codex/auth.json", ClaudeSettings: "/run/claude/settings.json", AgyBin: DefaultAgyBin,
+		CodexAuth: "/run/codex/auth.json", CodexConfig: "/run/codex/config.toml", ClaudeSettings: "/run/claude/settings.json", AgyBin: DefaultAgyBin,
 		BatchLines: 800, BatchFiles: 10, BatchConcurrency: 4,
 	}
 	if c.Engine != EngineOCR || c.CLI != want || c.Verify.CLI != CLICodex {
@@ -101,6 +102,7 @@ func TestLoad_InvalidCLIEngineSettings(t *testing.T) {
 		EnvSkillDir:         "skills",
 		EnvCLIHome:          "./home",
 		EnvCodexAuth:        "auth.json",
+		EnvCodexConfig:      "config.toml",
 		EnvClaudeSettings:   "~/.claude/settings.json",
 		EnvAgyToken:         "token",
 		EnvAgyModel:         "--sandbox",

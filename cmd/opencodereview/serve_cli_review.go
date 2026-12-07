@@ -240,6 +240,11 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 	if bin, err = filepath.Abs(bin); err != nil {
 		return nil, fmt.Errorf("%s: %w", s.binEnv, err)
 	}
+	if name == serveconfig.CLICodex && c.CodexConfig != "" {
+		if err := readable(c.CodexConfig); err != nil {
+			return nil, fmt.Errorf("%s: %w", serveconfig.EnvCodexConfig, err)
+		}
+	}
 	// agy through a gateway needs no credential file.
 	hasCred := s.cred != ""
 	if hasCred {
@@ -266,7 +271,7 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 	case serveconfig.CLIAgy:
 		return agentcli.Agy{Bin: bin, Model: c.AgyModel, Effort: c.AgyEffort, TokenFile: s.cred, GatewayURL: c.AgyGatewayURL, Sandbox: sb}, nil
 	}
-	return agentcli.Codex{Bin: bin, Model: c.CodexModel, Effort: c.CodexEffort, AuthFile: s.cred, Sandbox: sb}, nil
+	return agentcli.Codex{Bin: bin, Model: c.CodexModel, Effort: c.CodexEffort, AuthFile: s.cred, ConfigFile: c.CodexConfig, Sandbox: sb}, nil
 }
 
 // sandboxInstall resolves the binary through its links, since a link on

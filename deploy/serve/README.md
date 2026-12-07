@@ -367,6 +367,7 @@ marker and the merge gate are the same for both; only `cli` has a
 | `OCR_SERVE_CLAUDE_MODEL` | empty | Claude `--model`; empty uses the `model` of the settings file. |
 | `OCR_SERVE_SKILL_DIR` | | Required with `cli`. Absolute path of the directory that holds `skills/ak-review-pr/SKILL.md` and its `references/`, and optionally `agents/kongming.md` for the fix run. |
 | `OCR_SERVE_CLI_HOME` | `$OCR_SERVE_DATA_DIR/cli-home` | Directory the service owns. Each run gets `run-<id>/` in it, removed when the run ends; leftovers are removed at startup. |
+| `OCR_SERVE_CODEX_CONFIG` | | Optional. Absolute path of a codex `config.toml`. It is copied into each run's `CODEX_HOME`; use it to route codex through a proxy provider. It may hold a bearer token, so keep it `chmod 600`. Empty: codex gets no config. |
 | `OCR_SERVE_CODEX_AUTH` | | Required with `codex`. The host `~/.codex/auth.json`. Each run's `CODEX_HOME` links `auth.json` to it; nothing else of the host `~/.codex` is used. Mount it read-write so a token refresh reaches the host file. |
 | `OCR_SERVE_BATCH_LINES` | `1500` | Changed lines (insertions plus deletions) per review batch, `100`..`50000`. |
 | `OCR_SERVE_BATCH_FILES` | `25` | Files per review batch, `1`..`500`. |

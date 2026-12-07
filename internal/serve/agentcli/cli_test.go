@@ -162,6 +162,60 @@ func TestCodexExecMinimalArgs(t *testing.T) {
 	}
 }
 
+func TestCodexExecCopiesConfigFile(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "config.toml")
+	const content = "model_provider = \"team-proxy\"\nexperimental_bearer_token = \"k\"\n"
+	if err := os.WriteFile(src, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t)
+	bin := writeScript(t, t.TempDir(), "codex", recorder(f.rec)+codexOut+
+		`cat "$CODEX_HOME/config.toml" > `+f.rec+`/config
+echo '{}' > "$out"
+`)
+	if _, err := (Codex{Bin: bin, AuthFile: "/a", ConfigFile: src}).Exec(context.Background(), f.inv("p")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(f.rec, "config")); got != content {
+		t.Fatalf("codex saw %q", got)
+	}
+	fi, err := os.Stat(filepath.Join(f.run.Home, "config.toml"))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v err %v", fi, err)
+	}
+}
+
+func TestCodexExecWithoutConfigFileWritesNone(t *testing.T) {
+	f := newFixture(t)
+	bin := writeScript(t, t.TempDir(), "codex", codexOut+`echo '{}' > "$out"`+"\n")
+	if _, err := (Codex{Bin: bin, AuthFile: "/a"}).Exec(context.Background(), f.inv("p")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(f.run.Home, "config.toml")); !os.IsNotExist(err) {
+		t.Fatalf("config.toml present: %v", err)
+	}
+}
+
+func TestCodexExecConfigErrors(t *testing.T) {
+	f := newFixture(t)
+	bin := writeScript(t, t.TempDir(), "codex", "exit 0\n")
+	_, err := (Codex{Bin: bin, AuthFile: "/a", ConfigFile: filepath.Join(t.TempDir(), "none")}).Exec(context.Background(), f.inv("p"))
+	if err == nil || !strings.Contains(err.Error(), "OCR_SERVE_CODEX_CONFIG") {
+		t.Fatalf("err %v", err)
+	}
+	src := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f = newFixture(t)
+	if err := os.RemoveAll(f.run.Home); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Codex{ConfigFile: src}).copyConfig(f.run.Home); err == nil || !strings.Contains(err.Error(), "write codex config") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func TestCodexExecErrors(t *testing.T) {
 	f := newFixture(t)
 	failing := writeScript(t, t.TempDir(), "codex", "echo 'not logged in' >&2; exit 1\n")

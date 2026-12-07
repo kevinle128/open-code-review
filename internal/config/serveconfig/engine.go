@@ -24,6 +24,7 @@ const (
 	EnvSkillDir       = "OCR_SERVE_SKILL_DIR"
 	EnvCLIHome        = "OCR_SERVE_CLI_HOME"
 	EnvCodexAuth      = "OCR_SERVE_CODEX_AUTH"
+	EnvCodexConfig    = "OCR_SERVE_CODEX_CONFIG"
 	EnvClaudeSettings = "OCR_SERVE_CLAUDE_SETTINGS"
 	EnvAgyBin         = "OCR_SERVE_AGY_BIN"
 	EnvAgyToken       = "OCR_SERVE_AGY_TOKEN"
@@ -95,6 +96,7 @@ type CLIConfig struct {
 	SkillDir       string
 	Home           string
 	CodexAuth      string
+	CodexConfig    string
 	ClaudeSettings string
 	AgyBin         string
 	AgyToken       string
@@ -135,6 +137,7 @@ func (l *loader) cli(dataDir string) CLIConfig {
 		SkillDir:       l.absPath(EnvSkillDir, ""),
 		Home:           l.absPath(EnvCLIHome, filepath.Join(dataDir, cliHomeName)),
 		CodexAuth:      l.absPath(EnvCodexAuth, ""),
+		CodexConfig:    l.absPath(EnvCodexConfig, ""),
 		ClaudeSettings: l.absPath(EnvClaudeSettings, ""),
 		AgyBin:         l.str(EnvAgyBin, DefaultAgyBin),
 		AgyToken:       l.absPath(EnvAgyToken, ""),

@@ -372,6 +372,7 @@ func TestBuildServeReviewerChecks(t *testing.T) {
 		}, serveconfig.EnvClaudeBin},
 		{"skill missing", func(c *serveconfig.Config) { c.CLI.SkillDir = t.TempDir() }, serveconfig.EnvSkillDir + ": review skill"},
 		{"codex auth missing", func(c *serveconfig.Config) { c.CLI.CodexAuth = "/no/auth.json" }, serveconfig.EnvCodexAuth},
+		{"codex config missing", func(c *serveconfig.Config) { c.CLI.CodexConfig = "/no/config.toml" }, serveconfig.EnvCodexConfig},
 		{"codex auth is a dir", func(c *serveconfig.Config) { c.CLI.CodexAuth = t.TempDir() }, "is a directory"},
 		{"claude settings missing", func(c *serveconfig.Config) {
 			c.CLI.ReviewCLI = serveconfig.CLIClaude
