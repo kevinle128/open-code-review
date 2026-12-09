@@ -289,7 +289,7 @@ cat `+result+"\n")
 		t.Fatalf("result %q", got)
 	}
 	want := []string{"-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "default",
-		"--allowedTools", "Read,Grep,Glob", "--setting-sources", "user", "--strict-mcp-config",
+		"--allowedTools", "Read,Grep,Glob", "--setting-sources", "user,project", "--strict-mcp-config",
 		"--model", "claude-sonnet-5-5", "--add-dir", "/skills/ak-review-pr", "--add-dir", f.run.Input}
 	if got := f.lines(t, "args"); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("args\n%q\nwant\n%q", got, want)

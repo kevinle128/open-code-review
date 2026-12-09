@@ -80,6 +80,7 @@ func TestLoad_Defaults(t *testing.T) {
 			ReviewCLI: CLICodex, CodexBin: "codex", ClaudeBin: "claude", AgyBin: "agy",
 			Home:       "/data/cli-home",
 			BatchLines: 1500, BatchFiles: 25, BatchConcurrency: 1,
+			MaxInstructionBytes: DefaultMaxInstructionBytes,
 		},
 		Verify: VerifyConfig{CLI: DefaultVerifyCLI},
 		Sandbox: SandboxConfig{

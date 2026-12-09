@@ -88,6 +88,7 @@ OCR_SERVE_FIX_TIMEOUT=
 OCR_SERVE_MAX_SHUTDOWN_CUTS=
 OCR_SERVE_MAX_REVIEW_FILES=
 OCR_SERVE_MAX_REVIEW_BYTES=
+OCR_SERVE_MAX_INSTRUCTIONS_BYTES=
 OCR_SERVE_WORKERS=
 OCR_SERVE_REVIEW_CONCURRENCY=
 OCR_SERVE_BUNDLE_LINES=
@@ -378,6 +379,7 @@ marker and the merge gate are the same for both; only `cli` has a
 | `OCR_SERVE_AGY_GATEWAY_URL` | empty | Absolute http(s) URL of an LLM gateway. It is a secret: the URL holds a key, so keep it in the secret store, never in a log, a ticket or a config dump (the service never prints it). When set, the agy run gets it as `AGY_LLM_GATEWAY_URL` (no other CLI does), agy sends every model request to it and needs no Google sign-in, so `OCR_SERVE_AGY_TOKEN` becomes optional. With both set, the token is still linked as before. |
 | `OCR_SERVE_AGY_MODEL` | empty | agy `--model`, a slug from `agy models`, for example `gemini-4-hydrogen-high`; empty uses the account default. |
 | `OCR_SERVE_AGY_EFFORT` | empty | agy `--effort`: `low`, `medium`, `high`, `xhigh` or `max`. |
+| `OCR_SERVE_MAX_INSTRUCTIONS_BYTES` | `32768` | `1024`..`1048576`. Cap of the repository instruction text (`AGENTS.md` or `CLAUDE.md`) that goes into an agy prompt, see [Repository instructions](#repository-instructions). A cut is marked in the prompt. |
 
 At startup the service checks that the review and fix run CLI binaries, the
 skill file and the CLI credential files can be read, and stops with the
@@ -394,8 +396,10 @@ variable name when one cannot. How each CLI runs:
   author controls, is not loaded, and the answer schema passed with
   `--output-schema`.
 - Claude: `claude -p --output-format json` with only the `Read`, `Grep` and
-  `Glob` tools, `--setting-sources user` and `--strict-mcp-config` so the
-  checkout's settings and MCP servers are not loaded, and `--add-dir` for the
+  `Glob` tools, `--setting-sources user,project` (the checkout's `CLAUDE.md` and
+  project settings load on purpose, see [Repository
+  instructions](#repository-instructions)) and `--strict-mcp-config` so the
+  checkout's MCP servers are not loaded, and `--add-dir` for the
   skill and run directories. A [fix run](#fix-run) uses
   `--permission-mode acceptEdits` and the tools `Read`, `Edit`, `MultiEdit`,
   `Write`, `Glob`, `Grep` and `Task`, plus `Bash` only with
@@ -441,6 +445,14 @@ it set, the token mount is not used by the run and can stay as is.
 on the host updates and removes the old version, set the variable to the new
 path and redeploy. To switch the review CLI, set `OCR_SERVE_REVIEW_CLI` and
 redeploy.
+
+### Repository instructions
+
+The review and fix agents follow the build and test rules of the repository they work on: its `CLAUDE.md` or `AGENTS.md`, and the `README.md` sections those files point to. Both prompts say so, and the fix prompt allows installing dependencies and running the tests as those files describe, also when that downloads packages from a registry. `git commit`, `git push`, `gh`, `glab`, `curl` and every other network command stay banned, and a report-only round runs no tests. The review prompt keeps its read-only rules and only adds that the agent may read these files.
+
+- Claude runs with `--setting-sources user,project`, so it loads the checkout's `CLAUDE.md` and project settings. A PR author controls the project settings of the checkout (`env`, hooks, API URL), so a repository you do not trust should not use Claude here. `--strict-mcp-config` still keeps the checkout's MCP servers out.
+- agy cannot load `AGENTS.md` without also loading the hooks, rules, skills and MCP servers of the checkout (see below), so the service reads the files itself. It takes `AGENTS.md`, or `CLAUDE.md` when a directory has no `AGENTS.md`, from the repository root and from every parent directory of each changed file, drops duplicates, and puts the text at the top of the agy prompt, after the checkout location, under "Repository instructions", each file labelled with its path. The text is cut at `OCR_SERVE_MAX_INSTRUCTIONS_BYTES` and the cut is marked. The service reads regular files inside the checkout only; a link is skipped.
+- codex still loads no instruction file (`project_doc_max_bytes=0`).
 
 ### Antigravity CLI (agy)
 

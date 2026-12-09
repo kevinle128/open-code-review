@@ -49,7 +49,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"{}"}'
 		t.Fatal(err)
 	}
 	want := []string{"-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "acceptEdits",
-		"--allowedTools", "Read,Edit,MultiEdit,Write,Glob,Grep,Task", "--setting-sources", "user", "--strict-mcp-config",
+		"--allowedTools", "Read,Edit,MultiEdit,Write,Glob,Grep,Task", "--setting-sources", "user,project", "--strict-mcp-config",
 		"--add-dir", "/skills/ak-review-pr", "--add-dir", f.run.Input}
 	if got := f.lines(t, "args"); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("args\n%q\nwant\n%q", got, want)

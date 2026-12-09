@@ -269,7 +269,7 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 	case serveconfig.CLIClaude:
 		return agentcli.Claude{Bin: bin, Model: c.ClaudeModel, SettingsFile: s.cred, Sandbox: sb}, nil
 	case serveconfig.CLIAgy:
-		return agentcli.Agy{Bin: bin, Model: c.AgyModel, Effort: c.AgyEffort, TokenFile: s.cred, GatewayURL: c.AgyGatewayURL, Sandbox: sb}, nil
+		return agentcli.Agy{Bin: bin, Model: c.AgyModel, Effort: c.AgyEffort, TokenFile: s.cred, GatewayURL: c.AgyGatewayURL, Sandbox: sb, MaxInstructionBytes: c.MaxInstructionBytes}, nil
 	}
 	return agentcli.Codex{Bin: bin, Model: c.CodexModel, Effort: c.CodexEffort, AuthFile: s.cred, ConfigFile: c.CodexConfig, Sandbox: sb}, nil
 }

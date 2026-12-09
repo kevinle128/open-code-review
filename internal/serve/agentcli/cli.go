@@ -25,9 +25,12 @@ import (
 // `git diff`; a CLI grants it only inside a sandbox, where the checkout is
 // mounted read-only. Agents are subagent definition files a CLI that
 // supports subagents installs for the run; a missing file is left out. Getenv supplies the process
-// variables BaseEnv passes on; nil means os.Getenv.
+// variables BaseEnv passes on; nil means os.Getenv. Files are the changed
+// files of the run, relative to RepoDir; a CLI that cannot load the
+// repository instruction files itself reads the ones near them.
 type Invocation struct {
 	RepoDir  string
+	Files    []string
 	Prompt   string
 	Schema   []byte
 	ReadDirs []string
@@ -248,9 +251,10 @@ type Claude struct {
 // Name implements CLI.
 func (Claude) Name() string { return "claude" }
 
-// Exec implements CLI. --setting-sources user and --strict-mcp-config keep
-// the checkout's settings and MCP servers, which the PR author controls,
-// from loading.
+// Exec implements CLI. --setting-sources user,project loads the project
+// settings and CLAUDE.md of the checkout on purpose, so the run follows the
+// repository's own build and test rules; --strict-mcp-config still keeps the
+// checkout's MCP servers from loading.
 func (c Claude) Exec(ctx context.Context, inv Invocation) (string, error) {
 	if err := writeClaudeSettings(c.SettingsFile, filepath.Join(inv.Run.Home, "settings.json")); err != nil {
 		return "", err
@@ -267,7 +271,7 @@ func (c Claude) Exec(ctx context.Context, inv Invocation) (string, error) {
 	}
 	args := []string{"-p", "--output-format", "json", "--no-session-persistence",
 		"--permission-mode", mode, "--allowedTools", tools,
-		"--setting-sources", "user", "--strict-mcp-config"}
+		"--setting-sources", "user,project", "--strict-mcp-config"}
 	if c.Model != "" {
 		args = append(args, "--model", c.Model)
 	}

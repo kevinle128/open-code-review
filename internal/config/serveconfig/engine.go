@@ -32,6 +32,8 @@ const (
 	EnvAgyEffort      = "OCR_SERVE_AGY_EFFORT"
 	EnvAgyGatewayURL  = "OCR_SERVE_AGY_GATEWAY_URL"
 
+	EnvMaxInstructionBytes = "OCR_SERVE_MAX_INSTRUCTIONS_BYTES"
+
 	EnvBatchLines       = "OCR_SERVE_BATCH_LINES"
 	EnvBatchFiles       = "OCR_SERVE_BATCH_FILES"
 	EnvBatchConcurrency = "OCR_SERVE_BATCH_CONCURRENCY"
@@ -50,6 +52,12 @@ const (
 	MaxBatchFiles       = 500
 	MinBatchConcurrency = 1
 	MaxBatchConcurrency = 4
+
+	// DefaultMaxInstructionBytes caps the repository instruction text that
+	// goes into an agy prompt.
+	DefaultMaxInstructionBytes = 32 << 10
+	MinMaxInstructionBytes     = 1 << 10
+	MaxMaxInstructionBytes     = 1 << 20
 )
 
 // Engines and agent CLIs.
@@ -105,6 +113,9 @@ type CLIConfig struct {
 	// AgyGatewayURL is the LLM gateway agy sends its model requests to.
 	// It holds a key, so it is never printed or put in an error.
 	AgyGatewayURL string
+	// MaxInstructionBytes caps the AGENTS.md or CLAUDE.md text that goes
+	// into an agy prompt.
+	MaxInstructionBytes int
 
 	BatchLines       int
 	BatchFiles       int
@@ -144,6 +155,8 @@ func (l *loader) cli(dataDir string) CLIConfig {
 		AgyModel:       l.matching(EnvAgyModel, modelPattern),
 		AgyEffort:      l.optionalOneOf(EnvAgyEffort, AgyEfforts...),
 		AgyGatewayURL:  l.secretURL(EnvAgyGatewayURL),
+
+		MaxInstructionBytes: l.intIn(EnvMaxInstructionBytes, DefaultMaxInstructionBytes, MinMaxInstructionBytes, MaxMaxInstructionBytes),
 
 		BatchLines:       l.intIn(EnvBatchLines, DefaultBatchLines, MinBatchLines, MaxBatchLines),
 		BatchFiles:       l.intIn(EnvBatchFiles, DefaultBatchFiles, MinBatchFiles, MaxBatchFiles),

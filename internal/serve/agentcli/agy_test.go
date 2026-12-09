@@ -337,3 +337,22 @@ func TestAgyExecEditAllowsWrites(t *testing.T) {
 		t.Fatalf("edit args still deny write_file: %q", args)
 	}
 }
+
+func TestAgyPromptHoldsTheRepositoryInstructions(t *testing.T) {
+	f := newFixture(t)
+	writeRepoFile(t, f.repo, "AGENTS.md", "build with make")
+	writeRepoFile(t, f.repo, "pkg/AGENTS.md", "pkg rules")
+	bin := fakeAgy(t, t.TempDir(), f.rec, `echo '{"status":"SUCCESS","response":"{}"}'
+`)
+	inv := f.inv("review this")
+	inv.Files = []string{"pkg/a.go"}
+	if _, err := (Agy{Bin: bin, TokenFile: agyToken(t)}).Exec(context.Background(), inv); err != nil {
+		t.Fatal(err)
+	}
+	prompt := readFile(t, filepath.Join(f.rec, "args"))
+	pre, body := strings.Index(prompt, "# Checkout location"), strings.Index(prompt, "# Repository instructions")
+	rules, task := strings.Index(prompt, "build with make"), strings.Index(prompt, "review this")
+	if pre != len("-p\n") || !(pre < body && body < rules && rules < task) || !strings.Contains(prompt, "## `pkg/AGENTS.md`") {
+		t.Fatalf("prompt %q", prompt)
+	}
+}
