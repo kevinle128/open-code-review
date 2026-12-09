@@ -10,22 +10,23 @@ import (
 
 func TestLoad_CLIEngineSettings(t *testing.T) {
 	c, err := Load(env(map[string]string{
-		EnvEngine:           "OCR",
-		EnvReviewCLI:        "claude",
-		EnvVerifyCLI:        "codex",
-		EnvCodexBin:         "/opt/codex/bin/codex",
-		EnvClaudeBin:        "/opt/claude/versions/2.1.322",
-		EnvCodexModel:       "gpt-6.1-sol",
-		EnvClaudeModel:      "claude-sonnet-5-5[1m]",
-		EnvCodexEffort:      "medium",
-		EnvSkillDir:         "/opt/ocr-skills/",
-		EnvCLIHome:          "/state/cli",
-		EnvCodexAuth:        "/run/codex/auth.json",
-		EnvCodexConfig:      "/run/codex/config.toml",
-		EnvClaudeSettings:   "/run/claude/settings.json",
-		EnvBatchLines:       "800",
-		EnvBatchFiles:       "10",
-		EnvBatchConcurrency: "4",
+		EnvEngine:              "OCR",
+		EnvReviewCLI:           "claude",
+		EnvVerifyCLI:           "codex",
+		EnvCodexBin:            "/opt/codex/bin/codex",
+		EnvClaudeBin:           "/opt/claude/versions/2.1.322",
+		EnvCodexModel:          "gpt-6.1-sol",
+		EnvClaudeModel:         "claude-sonnet-5-5[1m]",
+		EnvCodexEffort:         "medium",
+		EnvSkillDir:            "/opt/ocr-skills/",
+		EnvCLIHome:             "/state/cli",
+		EnvCodexAuth:           "/run/codex/auth.json",
+		EnvCodexConfig:         "/run/codex/config.toml",
+		EnvClaudeSettings:      "/run/claude/settings.json",
+		EnvBatchLines:          "800",
+		EnvBatchFiles:          "10",
+		EnvBatchConcurrency:    "4",
+		EnvMaxInstructionBytes: "2048",
 	}), files(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +37,7 @@ func TestLoad_CLIEngineSettings(t *testing.T) {
 		CodexModel: "gpt-6.1-sol", ClaudeModel: "claude-sonnet-5-5[1m]", CodexEffort: "medium",
 		SkillDir: "/opt/ocr-skills", Home: "/state/cli",
 		CodexAuth: "/run/codex/auth.json", CodexConfig: "/run/codex/config.toml", ClaudeSettings: "/run/claude/settings.json", AgyBin: DefaultAgyBin,
-		BatchLines: 800, BatchFiles: 10, BatchConcurrency: 4,
+		BatchLines: 800, BatchFiles: 10, BatchConcurrency: 4, MaxInstructionBytes: 2048,
 	}
 	if c.Engine != EngineOCR || c.CLI != want || c.Verify.CLI != CLICodex {
 		t.Fatalf("engine %q cli %+v", c.Engine, c.CLI)
@@ -93,23 +94,24 @@ func TestLoad_CLIHomeFollowsDataDir(t *testing.T) {
 
 func TestLoad_InvalidCLIEngineSettings(t *testing.T) {
 	cases := map[string]string{
-		EnvEngine:           "claude",
-		EnvReviewCLI:        "gemini",
-		EnvVerifyCLI:        "aider",
-		EnvCodexModel:       `gpt"; rm -rf`,
-		EnvClaudeModel:      "--dangerously-skip-permissions",
-		EnvCodexEffort:      "Medium high",
-		EnvSkillDir:         "skills",
-		EnvCLIHome:          "./home",
-		EnvCodexAuth:        "auth.json",
-		EnvCodexConfig:      "config.toml",
-		EnvClaudeSettings:   "~/.claude/settings.json",
-		EnvAgyToken:         "token",
-		EnvAgyModel:         "--sandbox",
-		EnvAgyEffort:        "ultra",
-		EnvBatchLines:       "99",
-		EnvBatchFiles:       "0",
-		EnvBatchConcurrency: "5",
+		EnvEngine:              "claude",
+		EnvReviewCLI:           "gemini",
+		EnvVerifyCLI:           "aider",
+		EnvCodexModel:          `gpt"; rm -rf`,
+		EnvClaudeModel:         "--dangerously-skip-permissions",
+		EnvCodexEffort:         "Medium high",
+		EnvSkillDir:            "skills",
+		EnvCLIHome:             "./home",
+		EnvCodexAuth:           "auth.json",
+		EnvCodexConfig:         "config.toml",
+		EnvClaudeSettings:      "~/.claude/settings.json",
+		EnvAgyToken:            "token",
+		EnvAgyModel:            "--sandbox",
+		EnvAgyEffort:           "ultra",
+		EnvBatchLines:          "99",
+		EnvBatchFiles:          "0",
+		EnvBatchConcurrency:    "5",
+		EnvMaxInstructionBytes: "100",
 	}
 	for key, val := range cases {
 		t.Run(key, func(t *testing.T) {

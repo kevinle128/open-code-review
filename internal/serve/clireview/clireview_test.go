@@ -376,3 +376,18 @@ func TestPromptAsksForAnEmptyPathOnPRLevelFindings(t *testing.T) {
 		t.Fatalf("prompt\n%s", p)
 	}
 }
+
+func TestBuildPromptPointsToRepositoryInstructions(t *testing.T) {
+	p := buildPrompt("skill", "/in", Selection{}, batch{count: 1}, false)
+	for _, want := range []string{
+		"`CLAUDE.md`, `AGENTS.md` and the `README.md` sections they point to",
+		"Do not run `gh`, `glab`, `git push`, `curl` or any other network command. Do not edit, create or delete files.",
+	} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("prompt lacks %q\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "install the dependencies") {
+		t.Fatal("the read-only review run must not allow installs")
+	}
+}

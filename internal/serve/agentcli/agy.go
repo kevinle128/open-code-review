@@ -41,6 +41,10 @@ const (
 // which the service writes, and reads the checkout by absolute path
 // through non-workspace access.
 //
+// For the same reason agy cannot load the checkout's AGENTS.md itself: the
+// service reads the instruction files of the repository and of the changed
+// files' directories and puts their text in the prompt.
+//
 // TokenFile is the host OAuth token file. The run home links to it, so a
 // token refresh reaches the host file and agy writes its conversations,
 // logs and caches into the run home instead of the host's.
@@ -55,6 +59,9 @@ type Agy struct {
 	TokenFile  string
 	GatewayURL string
 	Sandbox    *Sandbox
+	// MaxInstructionBytes caps the repository instruction text in the
+	// prompt; zero means DefaultMaxInstructionBytes.
+	MaxInstructionBytes int
 }
 
 // agyGatewayEnv is the variable agy reads the gateway URL from.
@@ -81,7 +88,7 @@ func (a Agy) Exec(ctx context.Context, inv Invocation) (string, error) {
 	}
 
 	full := inv
-	full.Prompt = agyPreface(inv.RepoDir) + inv.Prompt
+	full.Prompt = agyPreface(inv.RepoDir) + RepoInstructions(inv.RepoDir, inv.Files, a.MaxInstructionBytes) + inv.Prompt
 	arg := full.Prompt
 	if len(arg) > agyMaxPromptArg {
 		file := filepath.Join(inv.Run.Input, agyPromptFile)
