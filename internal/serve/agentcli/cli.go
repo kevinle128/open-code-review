@@ -240,12 +240,14 @@ func codexStreamMessage(path string) (string, error) {
 // checkout mount, so its shell cannot change the checkout. SettingsFile is
 // the host settings.json; the run home gets a copy of its env, model and
 // advisorModel keys only, so the host's hooks, plugins and permission rules do not
-// apply.
+// apply. CredentialsFile, when set, is the host login file; the run home
+// links to it, so a token refresh reaches the host file.
 type Claude struct {
-	Bin          string
-	Model        string
-	SettingsFile string
-	Sandbox      *Sandbox
+	Bin             string
+	Model           string
+	SettingsFile    string
+	CredentialsFile string
+	Sandbox         *Sandbox
 }
 
 // Name implements CLI.
@@ -258,6 +260,13 @@ func (Claude) Name() string { return "claude" }
 func (c Claude) Exec(ctx context.Context, inv Invocation) (string, error) {
 	if err := writeClaudeSettings(c.SettingsFile, filepath.Join(inv.Run.Home, "settings.json")); err != nil {
 		return "", err
+	}
+	if c.CredentialsFile != "" {
+		link := filepath.Join(inv.Run.Home, ".credentials.json")
+		if err := os.Symlink(c.CredentialsFile, link); err != nil {
+			return "", fmt.Errorf("link claude credentials: %w", err)
+		}
+		defer syncAuthBack(link, c.CredentialsFile)
 	}
 	mode, tools := "default", claudeReadTools
 	if inv.Edit {

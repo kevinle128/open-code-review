@@ -146,7 +146,7 @@ func (c *Config) requireSandbox() error {
 	for _, p := range []struct{ env, path string }{
 		{EnvDataDir, c.DataDir}, {EnvWorkDir, c.WorkDir}, {EnvCLIHome, c.CLI.Home},
 		{EnvSkillDir, c.CLI.SkillDir}, {EnvCodexAuth, c.CLI.CodexAuth},
-		{EnvClaudeSettings, c.CLI.ClaudeSettings}, {EnvAgyToken, c.CLI.AgyToken},
+		{EnvClaudeSettings, c.CLI.ClaudeSettings}, {EnvClaudeCredentials, c.CLI.ClaudeCredentials}, {EnvAgyToken, c.CLI.AgyToken},
 		{EnvSandboxCodexDir, c.Sandbox.CodexDir}, {EnvSandboxClaudeDir, c.Sandbox.ClaudeDir},
 		{EnvSandboxAgyDir, c.Sandbox.AgyDir},
 	} {

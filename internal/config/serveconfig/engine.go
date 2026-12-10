@@ -14,23 +14,24 @@ import (
 
 // Review engine settings.
 const (
-	EnvEngine         = "OCR_SERVE_ENGINE"
-	EnvReviewCLI      = "OCR_SERVE_REVIEW_CLI"
-	EnvCodexBin       = "OCR_SERVE_CODEX_BIN"
-	EnvClaudeBin      = "OCR_SERVE_CLAUDE_BIN"
-	EnvCodexModel     = "OCR_SERVE_CODEX_MODEL"
-	EnvClaudeModel    = "OCR_SERVE_CLAUDE_MODEL"
-	EnvCodexEffort    = "OCR_SERVE_CODEX_EFFORT"
-	EnvSkillDir       = "OCR_SERVE_SKILL_DIR"
-	EnvCLIHome        = "OCR_SERVE_CLI_HOME"
-	EnvCodexAuth      = "OCR_SERVE_CODEX_AUTH"
-	EnvCodexConfig    = "OCR_SERVE_CODEX_CONFIG"
-	EnvClaudeSettings = "OCR_SERVE_CLAUDE_SETTINGS"
-	EnvAgyBin         = "OCR_SERVE_AGY_BIN"
-	EnvAgyToken       = "OCR_SERVE_AGY_TOKEN"
-	EnvAgyModel       = "OCR_SERVE_AGY_MODEL"
-	EnvAgyEffort      = "OCR_SERVE_AGY_EFFORT"
-	EnvAgyGatewayURL  = "OCR_SERVE_AGY_GATEWAY_URL"
+	EnvEngine            = "OCR_SERVE_ENGINE"
+	EnvReviewCLI         = "OCR_SERVE_REVIEW_CLI"
+	EnvCodexBin          = "OCR_SERVE_CODEX_BIN"
+	EnvClaudeBin         = "OCR_SERVE_CLAUDE_BIN"
+	EnvCodexModel        = "OCR_SERVE_CODEX_MODEL"
+	EnvClaudeModel       = "OCR_SERVE_CLAUDE_MODEL"
+	EnvCodexEffort       = "OCR_SERVE_CODEX_EFFORT"
+	EnvSkillDir          = "OCR_SERVE_SKILL_DIR"
+	EnvCLIHome           = "OCR_SERVE_CLI_HOME"
+	EnvCodexAuth         = "OCR_SERVE_CODEX_AUTH"
+	EnvCodexConfig       = "OCR_SERVE_CODEX_CONFIG"
+	EnvClaudeSettings    = "OCR_SERVE_CLAUDE_SETTINGS"
+	EnvClaudeCredentials = "OCR_SERVE_CLAUDE_CREDENTIALS"
+	EnvAgyBin            = "OCR_SERVE_AGY_BIN"
+	EnvAgyToken          = "OCR_SERVE_AGY_TOKEN"
+	EnvAgyModel          = "OCR_SERVE_AGY_MODEL"
+	EnvAgyEffort         = "OCR_SERVE_AGY_EFFORT"
+	EnvAgyGatewayURL     = "OCR_SERVE_AGY_GATEWAY_URL"
 
 	EnvMaxInstructionBytes = "OCR_SERVE_MAX_INSTRUCTIONS_BYTES"
 
@@ -106,10 +107,12 @@ type CLIConfig struct {
 	CodexAuth      string
 	CodexConfig    string
 	ClaudeSettings string
-	AgyBin         string
-	AgyToken       string
-	AgyModel       string
-	AgyEffort      string
+	// ClaudeCredentials is the optional host Claude Code login file.
+	ClaudeCredentials string
+	AgyBin            string
+	AgyToken          string
+	AgyModel          string
+	AgyEffort         string
 	// AgyGatewayURL is the LLM gateway agy sends its model requests to.
 	// It holds a key, so it is never printed or put in an error.
 	AgyGatewayURL string
@@ -139,22 +142,23 @@ func (l *loader) engine() string {
 
 func (l *loader) cli(dataDir string) CLIConfig {
 	return CLIConfig{
-		ReviewCLI:      l.oneOf(EnvReviewCLI, DefaultReviewCLI, CLICodex, CLIClaude, CLIAgy),
-		CodexBin:       l.str(EnvCodexBin, DefaultCodexBin),
-		ClaudeBin:      l.str(EnvClaudeBin, DefaultClaudeBin),
-		CodexModel:     l.matching(EnvCodexModel, modelPattern),
-		ClaudeModel:    l.matching(EnvClaudeModel, modelPattern),
-		CodexEffort:    l.matching(EnvCodexEffort, effortPattern),
-		SkillDir:       l.absPath(EnvSkillDir, ""),
-		Home:           l.absPath(EnvCLIHome, filepath.Join(dataDir, cliHomeName)),
-		CodexAuth:      l.absPath(EnvCodexAuth, ""),
-		CodexConfig:    l.absPath(EnvCodexConfig, ""),
-		ClaudeSettings: l.absPath(EnvClaudeSettings, ""),
-		AgyBin:         l.str(EnvAgyBin, DefaultAgyBin),
-		AgyToken:       l.absPath(EnvAgyToken, ""),
-		AgyModel:       l.matching(EnvAgyModel, modelPattern),
-		AgyEffort:      l.optionalOneOf(EnvAgyEffort, AgyEfforts...),
-		AgyGatewayURL:  l.secretURL(EnvAgyGatewayURL),
+		ReviewCLI:         l.oneOf(EnvReviewCLI, DefaultReviewCLI, CLICodex, CLIClaude, CLIAgy),
+		CodexBin:          l.str(EnvCodexBin, DefaultCodexBin),
+		ClaudeBin:         l.str(EnvClaudeBin, DefaultClaudeBin),
+		CodexModel:        l.matching(EnvCodexModel, modelPattern),
+		ClaudeModel:       l.matching(EnvClaudeModel, modelPattern),
+		CodexEffort:       l.matching(EnvCodexEffort, effortPattern),
+		SkillDir:          l.absPath(EnvSkillDir, ""),
+		Home:              l.absPath(EnvCLIHome, filepath.Join(dataDir, cliHomeName)),
+		CodexAuth:         l.absPath(EnvCodexAuth, ""),
+		CodexConfig:       l.absPath(EnvCodexConfig, ""),
+		ClaudeSettings:    l.absPath(EnvClaudeSettings, ""),
+		ClaudeCredentials: l.absPath(EnvClaudeCredentials, ""),
+		AgyBin:            l.str(EnvAgyBin, DefaultAgyBin),
+		AgyToken:          l.absPath(EnvAgyToken, ""),
+		AgyModel:          l.matching(EnvAgyModel, modelPattern),
+		AgyEffort:         l.optionalOneOf(EnvAgyEffort, AgyEfforts...),
+		AgyGatewayURL:     l.secretURL(EnvAgyGatewayURL),
 
 		MaxInstructionBytes: l.intIn(EnvMaxInstructionBytes, DefaultMaxInstructionBytes, MinMaxInstructionBytes, MaxMaxInstructionBytes),
 

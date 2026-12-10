@@ -442,3 +442,40 @@ func TestSyncAuthBack(t *testing.T) {
 		t.Fatalf("host overwritten by bad data: %s", b)
 	}
 }
+
+func TestClaudeExecLinksTheLoginFileAndWritesARefreshBack(t *testing.T) {
+	f := newFixture(t)
+	settings := writeSettings(t, `{"model":"sonnet"}`)
+	creds := filepath.Join(t.TempDir(), "credentials.json")
+	if err := os.WriteFile(creds, []byte(`{"old":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := writeScript(t, t.TempDir(), "claude", recorder(f.rec)+
+		`l="$CLAUDE_CONFIG_DIR/.credentials.json"
+[ -L "$l" ] && echo linked > `+f.rec+`/link
+rm "$l"; printf '{"new":true}' > "$l"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"{}"}'
+`)
+	if _, err := (Claude{Bin: bin, SettingsFile: settings, CredentialsFile: creds}).Exec(context.Background(), f.inv("review")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(readFile(t, filepath.Join(f.rec, "link"))) != "linked" {
+		t.Fatal("login file not linked into the run home")
+	}
+	if readFile(t, creds) != `{"new":true}` {
+		t.Fatal("refreshed login file not written back")
+	}
+}
+
+func TestClaudeExecWithoutALoginFileLinksNothing(t *testing.T) {
+	f := newFixture(t)
+	bin := writeScript(t, t.TempDir(), "claude", recorder(f.rec)+
+		`echo '{"type":"result","subtype":"success","is_error":false,"result":"{}"}'
+`)
+	if _, err := (Claude{Bin: bin, SettingsFile: writeSettings(t, `{}`)}).Exec(context.Background(), f.inv("review")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.run.Home, ".credentials.json")); !os.IsNotExist(err) {
+		t.Fatalf("login file link: %v", err)
+	}
+}
