@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -107,7 +108,8 @@ type CLIConfig struct {
 	CodexAuth      string
 	CodexConfig    string
 	ClaudeSettings string
-	// ClaudeCredentials is the optional host Claude Code login file.
+	// ClaudeCredentials is the host Claude Code login file. Empty when the
+	// host has none, for example when Claude runs through an API key.
 	ClaudeCredentials string
 	AgyBin            string
 	AgyToken          string
@@ -140,7 +142,24 @@ func (l *loader) engine() string {
 	return l.oneOf(EnvEngine, DefaultEngine, EngineCLI, EngineOCR)
 }
 
+// claudeCredentials returns the Claude Code login file: the configured
+// path, or .credentials.json next to the settings file when it exists.
+func (l *loader) claudeCredentials(settings string) string {
+	if v := l.absPath(EnvClaudeCredentials, ""); v != "" {
+		return v
+	}
+	if settings == "" {
+		return ""
+	}
+	def := filepath.Join(filepath.Dir(settings), ".credentials.json")
+	if fi, err := os.Stat(def); err == nil && fi.Mode().IsRegular() {
+		return def
+	}
+	return ""
+}
+
 func (l *loader) cli(dataDir string) CLIConfig {
+	settings := l.absPath(EnvClaudeSettings, "")
 	return CLIConfig{
 		ReviewCLI:         l.oneOf(EnvReviewCLI, DefaultReviewCLI, CLICodex, CLIClaude, CLIAgy),
 		CodexBin:          l.str(EnvCodexBin, DefaultCodexBin),
@@ -152,8 +171,8 @@ func (l *loader) cli(dataDir string) CLIConfig {
 		Home:              l.absPath(EnvCLIHome, filepath.Join(dataDir, cliHomeName)),
 		CodexAuth:         l.absPath(EnvCodexAuth, ""),
 		CodexConfig:       l.absPath(EnvCodexConfig, ""),
-		ClaudeSettings:    l.absPath(EnvClaudeSettings, ""),
-		ClaudeCredentials: l.absPath(EnvClaudeCredentials, ""),
+		ClaudeSettings:    settings,
+		ClaudeCredentials: l.claudeCredentials(settings),
 		AgyBin:            l.str(EnvAgyBin, DefaultAgyBin),
 		AgyToken:          l.absPath(EnvAgyToken, ""),
 		AgyModel:          l.matching(EnvAgyModel, modelPattern),

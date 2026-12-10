@@ -443,6 +443,72 @@ func TestSyncAuthBack(t *testing.T) {
 	}
 }
 
+func claudeResultScript(t *testing.T) string {
+	t.Helper()
+	result := filepath.Join(t.TempDir(), "result.json")
+	body, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "{}"})
+	if err := os.WriteFile(result, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return "cat " + result + "\n"
+}
+
+func TestClaudeExecLinksTheLoginFile(t *testing.T) {
+	f := newFixture(t)
+	login := filepath.Join(t.TempDir(), ".credentials.json")
+	if err := os.WriteFile(login, []byte(`{"claudeAiOauth":{"accessToken":"first"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := writeScript(t, t.TempDir(), "claude", recorder(f.rec)+
+		`cp "$CLAUDE_CONFIG_DIR/.credentials.json" `+f.rec+"/login\n"+claudeResultScript(t))
+	c := Claude{Bin: bin, SettingsFile: writeSettings(t, "{}"), CredentialsFile: login}
+	if _, err := c.Exec(context.Background(), f.inv("review")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(f.rec, "login")); !strings.Contains(got, "first") {
+		t.Fatalf("the run did not see the login file: %q", got)
+	}
+	link := filepath.Join(f.run.Home, ".credentials.json")
+	if target, err := os.Readlink(link); err != nil || target != login {
+		t.Fatalf("run home link %q, %v; want %q", target, err, login)
+	}
+	// The link is the host file itself, so a login renewed in place or by
+	// replacing the file is read by the next request of a running CLI.
+	renewed := login + ".new"
+	if err := os.WriteFile(renewed, []byte(`{"claudeAiOauth":{"accessToken":"second"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(renewed, login); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, link); !strings.Contains(got, "second") {
+		t.Fatalf("a renewed login did not reach the run: %q", got)
+	}
+}
+
+func TestClaudeExecWithoutALoginFileLinksNothing(t *testing.T) {
+	f := newFixture(t)
+	bin := writeScript(t, t.TempDir(), "claude", claudeResultScript(t))
+	if _, err := (Claude{Bin: bin, SettingsFile: writeSettings(t, "{}")}).Exec(context.Background(), f.inv("review")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(f.run.Home, ".credentials.json")); !os.IsNotExist(err) {
+		t.Fatalf("a login link exists without a login file: %v", err)
+	}
+}
+
+func TestClaudeExecFailsWhenTheLoginLinkCannotBeMade(t *testing.T) {
+	f := newFixture(t)
+	if err := os.WriteFile(filepath.Join(f.run.Home, ".credentials.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Claude{Bin: "/bin/true", SettingsFile: writeSettings(t, "{}"), CredentialsFile: "/host/.credentials.json"}.
+		Exec(context.Background(), f.inv("review"))
+	if err == nil || !strings.Contains(err.Error(), "link claude login") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func TestClaudeExecLinksTheLoginFileAndWritesARefreshBack(t *testing.T) {
 	f := newFixture(t)
 	settings := writeSettings(t, `{"model":"sonnet"}`)
@@ -464,19 +530,6 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"{}"}'
 	}
 	if readFile(t, creds) != `{"new":true}` {
 		t.Fatal("refreshed login file not written back")
-	}
-}
-
-func TestClaudeExecWithoutALoginFileLinksNothing(t *testing.T) {
-	f := newFixture(t)
-	bin := writeScript(t, t.TempDir(), "claude", recorder(f.rec)+
-		`echo '{"type":"result","subtype":"success","is_error":false,"result":"{}"}'
-`)
-	if _, err := (Claude{Bin: bin, SettingsFile: writeSettings(t, `{}`)}).Exec(context.Background(), f.inv("review")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(filepath.Join(f.run.Home, ".credentials.json")); !os.IsNotExist(err) {
-		t.Fatalf("login file link: %v", err)
 	}
 }
 
@@ -528,5 +581,32 @@ func TestProxyEnvPerCLI(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestClaudeExecWritesARefreshBackToTheHostFileWhenTheLinkIsTheCopy(t *testing.T) {
+	f := newFixture(t)
+	host := filepath.Join(t.TempDir(), ".credentials.json")
+	if err := os.WriteFile(host, []byte(`{"claudeAiOauth":{"accessToken":"old"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mirror, err := NewLoginMirror(host, filepath.Join(t.TempDir(), "claude-login"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := writeScript(t, t.TempDir(), "claude", recorder(f.rec)+
+		`l="$CLAUDE_CONFIG_DIR/.credentials.json"
+rm "$l"; printf '{"claudeAiOauth":{"accessToken":"new"}}' > "$l"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"{}"}'
+`)
+	c := Claude{Bin: bin, SettingsFile: writeSettings(t, "{}"), CredentialsFile: host, Login: mirror}
+	if _, err := c.Exec(context.Background(), f.inv("review")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, host); !strings.Contains(got, "new") {
+		t.Fatalf("refreshed login not written back to the host file: %q", got)
+	}
+	if got := readFile(t, mirror.Path()); !strings.Contains(got, "old") {
+		t.Fatalf("the read-only copy was changed by the run: %q", got)
 	}
 }

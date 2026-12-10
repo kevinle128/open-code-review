@@ -264,13 +264,15 @@ func TestBuildServeEnginesMountsNoAgyTokenWithAGateway(t *testing.T) {
 	}
 }
 
-func TestBuildServeEnginesMountsTheClaudeLoginFile(t *testing.T) {
-	rec := t.TempDir()
-	cfg := sandboxEngineConfig(t, "{}", rec)
-	cfg.CLI.ClaudeCredentials = filepath.Join(t.TempDir(), ".credentials.json")
+func TestBuildServeEnginesMountsTheClaudeLoginCopy(t *testing.T) {
+	writeServeAppConfig(t, `{"language": "Vietnamese"}`)
+	noLLMEnv(t)
+	cfg := sandboxEngineConfig(t, `{"summary": "ok", "findings": []}`, t.TempDir())
+	cfg.CLI.ClaudeCredentials = filepath.Join(filepath.Dir(cfg.CLI.ClaudeSettings), ".credentials.json")
+
 	if _, _, err := buildServeEngines(context.Background(), cfg, os.Getenv, nil); err == nil ||
 		!strings.Contains(err.Error(), serveconfig.EnvClaudeCredentials) {
-		t.Fatalf("missing login file: %v", err)
+		t.Fatalf("a missing login file was accepted: %v", err)
 	}
 	if err := os.WriteFile(cfg.CLI.ClaudeCredentials, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
@@ -280,8 +282,15 @@ func TestBuildServeEnginesMountsTheClaudeLoginFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	claude := fixer.(*clireview.Fixer).CLI.(agentcli.Claude)
-	want := []agentcli.Mount{{Path: cfg.CLI.ClaudeSettings, ReadOnly: true}, {Path: cfg.CLI.ClaudeCredentials}}
-	if claude.CredentialsFile != cfg.CLI.ClaudeCredentials || !mountsEqual(claude.Sandbox.Mounts[2:], want) {
-		t.Fatalf("claude %+v sandbox %+v", claude, claude.Sandbox)
+	if claude.Sandbox == nil || claude.Login == nil {
+		t.Fatalf("claude %+v", claude)
+	}
+	loginDir := filepath.Join(cfg.DataDir, claudeLoginDir)
+	want := []agentcli.Mount{{Path: cfg.CLI.ClaudeSettings, ReadOnly: true}, {Path: loginDir, ReadOnly: true}}
+	if claude.Login.Dir() != loginDir || !mountsEqual(claude.Sandbox.Mounts[2:], want) {
+		t.Fatalf("claude mounts %+v", claude.Sandbox.Mounts)
+	}
+	if st, err := os.Stat(loginDir); err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("login dir %v, %v", st, err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/alibaba/open-code-review/internal/agent"
 	"github.com/alibaba/open-code-review/internal/config/serveconfig"
@@ -191,6 +192,15 @@ func buildSandbox(ctx context.Context, cfg *serveconfig.Config, log *slog.Logger
 		Mounts:   []agentcli.Mount{{Path: cfg.CLI.SkillDir, ReadOnly: true}},
 		Log:      log,
 	}
+	usesClaude := cfg.CLI.ReviewCLI == serveconfig.CLIClaude || cfg.Verify.CLI == serveconfig.CLIClaude
+	if usesClaude && cfg.CLI.ClaudeCredentials != "" {
+		login, err := agentcli.NewLoginMirror(cfg.CLI.ClaudeCredentials, filepath.Join(cfg.DataDir, claudeLoginDir), log)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", serveconfig.EnvClaudeCredentials, err)
+		}
+		login.Watch(ctx, claudeLoginInterval)
+		sb.ClaudeLogin = login
+	}
 	initCtx, cancel := context.WithTimeout(ctx, serveStartupTimeout)
 	defer cancel()
 	if err := sb.Init(initCtx); err != nil {
@@ -198,6 +208,14 @@ func buildSandbox(ctx context.Context, cfg *serveconfig.Config, log *slog.Logger
 	}
 	return sb, nil
 }
+
+const (
+	// claudeLoginDir is the service-owned directory under the data dir that
+	// holds the copy of the Claude login file a container mounts.
+	claudeLoginDir = "claude-login"
+	// claudeLoginInterval is how often the copy follows the host file.
+	claudeLoginInterval = 30 * time.Second
+)
 
 // cliSetup is what buildAgentCLI needs to know of one CLI: the settings
 // that name its executable, install directory and credential file, and how
@@ -213,7 +231,10 @@ type cliSetup struct {
 // The agy run home links its token file the same way, but only the file
 // is mounted writable: a refresh written through the link reaches it, and
 // the service writes back a token that replaced the link. The Claude
-// settings file is only read.
+// settings file is only read. The Claude login file is linked directly
+// without a sandbox; with one, a copy kept current by the service is
+// mounted as a directory, since a renamed file is not seen through a file
+// mount.
 func cliSetups(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig) map[string]cliSetup {
 	return map[string]cliSetup{
 		serveconfig.CLICodex: {serveconfig.EnvCodexBin, serveconfig.EnvSandboxCodexDir, serveconfig.EnvCodexAuth,
@@ -265,6 +286,7 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 			}
 		}
 	}
+	var login *agentcli.LoginMirror
 	if sb != nil {
 		var installDir string
 		if bin, installDir, err = sandboxInstall(bin, s.installDir); err != nil {
@@ -279,14 +301,14 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 		if hasCred {
 			sb = sb.WithMounts(s.credMount)
 		}
-		// Writable so a token refresh through the run home link reaches the host file.
-		if name == serveconfig.CLIClaude && c.ClaudeCredentials != "" {
-			sb = sb.WithMounts(agentcli.Mount{Path: c.ClaudeCredentials})
+		if name == serveconfig.CLIClaude && sb.ClaudeLogin != nil {
+			login = sb.ClaudeLogin
+			sb = sb.WithMounts(agentcli.Mount{Path: login.Dir(), ReadOnly: true})
 		}
 	}
 	switch name {
 	case serveconfig.CLIClaude:
-		return agentcli.Claude{Bin: bin, Model: c.ClaudeModel, SettingsFile: s.cred, CredentialsFile: c.ClaudeCredentials, Sandbox: sb, Proxy: proxy}, nil
+		return agentcli.Claude{Bin: bin, Model: c.ClaudeModel, SettingsFile: s.cred, CredentialsFile: c.ClaudeCredentials, Login: login, Sandbox: sb, Proxy: proxy}, nil
 	case serveconfig.CLIAgy:
 		return agentcli.Agy{Bin: bin, Model: c.AgyModel, Effort: c.AgyEffort, TokenFile: s.cred, GatewayURL: c.AgyGatewayURL, Sandbox: sb, Proxy: proxy, MaxInstructionBytes: c.MaxInstructionBytes}, nil
 	}

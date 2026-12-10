@@ -124,6 +124,13 @@ func TestRequireServe_SandboxRejectsCommaPaths(t *testing.T) {
 	if err := c.RequireServe(); err == nil || !strings.Contains(err.Error(), EnvAgyToken) {
 		t.Fatalf("agy token: %v", err)
 	}
+	base[EnvReviewCLI], base[EnvAgyToken], base[EnvClaudeCredentials] = CLIClaude, "", "/claude/a,b/login.json"
+	if c, err = Load(env(base), files(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RequireServe(); err == nil || !strings.Contains(err.Error(), EnvClaudeCredentials) {
+		t.Fatalf("claude login: %v", err)
+	}
 }
 
 func TestSandboxAddHosts(t *testing.T) {
