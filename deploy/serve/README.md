@@ -374,6 +374,7 @@ marker and the merge gate are the same for both; only `cli` has a
 | `OCR_SERVE_BATCH_FILES` | `25` | Files per review batch, `1`..`500`. |
 | `OCR_SERVE_BATCH_CONCURRENCY` | `1` | Review batches of one PR that run at the same time, `1`..`4`. Each is a full CLI run (and a sandbox container), on top of `OCR_SERVE_WORKERS`. |
 | `OCR_SERVE_CLAUDE_SETTINGS` | | Required with `claude`. The host `~/.claude/settings.json`. Each run's `CLAUDE_CONFIG_DIR` gets a `settings.json` with only its `env`, `model` and `advisorModel` keys, never hooks, plugins or permissions. Because `env` is copied, `env.ANTHROPIC_CUSTOM_HEADERS` of the host settings reaches Claude runs; for Agent-Memory set it to `x-memory-mode: off`. |
+| `OCR_SERVE_CLAUDE_CREDENTIALS` | | Optional. The host `~/.claude/.credentials.json`, the Claude Code login file. Each run's `CLAUDE_CONFIG_DIR` links `.credentials.json` to it, like `OCR_SERVE_CODEX_AUTH`. Mount it read-write so a token refresh reaches the host file. Empty: Claude runs get no login file and rely on `env` of the settings (for example a proxy). |
 | `OCR_SERVE_AGY_BIN` | `agy` | Name on `PATH` or absolute path of the Antigravity CLI. |
 | `OCR_SERVE_AGY_TOKEN` | | Required with `agy`, unless `OCR_SERVE_AGY_GATEWAY_URL` is set. The host `~/.gemini/antigravity-cli/antigravity-oauth-token`. Each run home links to it; nothing else of the host `~/.gemini` is used. Mount it read-write so a token refresh reaches the host file. |
 | `OCR_SERVE_AGY_GATEWAY_URL` | empty | Absolute http(s) URL of an LLM gateway. It is a secret: the URL holds a key, so keep it in the secret store, never in a log, a ticket or a config dump (the service never prints it). When set, the agy run gets it as `AGY_LLM_GATEWAY_URL` (no other CLI does), agy sends every model request to it and needs no Google sign-in, so `OCR_SERVE_AGY_TOKEN` becomes optional. With both set, the token is still linked as before. |
@@ -665,6 +666,7 @@ the container as on the host:
 | The CLI install (see above) | read-only |
 | Codex: the directory of `OCR_SERVE_CODEX_AUTH` (`~/.codex`) | read-write, so a token refresh reaches the host; only `auth.json`, linked from the run home, is used |
 | Claude: `OCR_SERVE_CLAUDE_SETTINGS` | read-only; the run home holds the copy with only `env`, `model` and `advisorModel` |
+| Claude: `OCR_SERVE_CLAUDE_CREDENTIALS` (the file only), when set | read-write, so a token refresh reaches the host; linked from the run home |
 | agy: `OCR_SERVE_AGY_TOKEN` (the token file only), when set | read-write, so a token refresh reaches the host; linked from the run home. With `OCR_SERVE_AGY_GATEWAY_URL` and no token, nothing of the host `~/.gemini` is mounted |
 | `$OCR_SERVE_DATA_DIR/cache/{go,npm,nuget,cargo,pip}` | read-write toolchain caches |
 | `<run dir>/passwd`, `<run dir>/group` at `/etc/passwd`, `/etc/group` | read-only; give the service uid a user name, which some tools look up |

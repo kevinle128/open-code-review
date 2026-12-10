@@ -252,6 +252,11 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 			return nil, fmt.Errorf("%s: %w", s.credEnv, err)
 		}
 	}
+	if name == serveconfig.CLIClaude && c.ClaudeCredentials != "" {
+		if err := readable(c.ClaudeCredentials); err != nil {
+			return nil, fmt.Errorf("%s: %w", serveconfig.EnvClaudeCredentials, err)
+		}
+	}
 	if sb != nil {
 		var installDir string
 		if bin, installDir, err = sandboxInstall(bin, s.installDir); err != nil {
@@ -264,10 +269,14 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 		if hasCred {
 			sb = sb.WithMounts(s.credMount)
 		}
+		// Writable so a token refresh through the run home link reaches the host file.
+		if name == serveconfig.CLIClaude && c.ClaudeCredentials != "" {
+			sb = sb.WithMounts(agentcli.Mount{Path: c.ClaudeCredentials})
+		}
 	}
 	switch name {
 	case serveconfig.CLIClaude:
-		return agentcli.Claude{Bin: bin, Model: c.ClaudeModel, SettingsFile: s.cred, Sandbox: sb}, nil
+		return agentcli.Claude{Bin: bin, Model: c.ClaudeModel, SettingsFile: s.cred, CredentialsFile: c.ClaudeCredentials, Sandbox: sb}, nil
 	case serveconfig.CLIAgy:
 		return agentcli.Agy{Bin: bin, Model: c.AgyModel, Effort: c.AgyEffort, TokenFile: s.cred, GatewayURL: c.AgyGatewayURL, Sandbox: sb, MaxInstructionBytes: c.MaxInstructionBytes}, nil
 	}

@@ -263,3 +263,25 @@ func TestBuildServeEnginesMountsNoAgyTokenWithAGateway(t *testing.T) {
 		t.Fatalf("agy sandbox %+v", a.Sandbox)
 	}
 }
+
+func TestBuildServeEnginesMountsTheClaudeLoginFile(t *testing.T) {
+	rec := t.TempDir()
+	cfg := sandboxEngineConfig(t, "{}", rec)
+	cfg.CLI.ClaudeCredentials = filepath.Join(t.TempDir(), ".credentials.json")
+	if _, _, err := buildServeEngines(context.Background(), cfg, os.Getenv, nil); err == nil ||
+		!strings.Contains(err.Error(), serveconfig.EnvClaudeCredentials) {
+		t.Fatalf("missing login file: %v", err)
+	}
+	if err := os.WriteFile(cfg.CLI.ClaudeCredentials, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, fixer, err := buildServeEngines(context.Background(), cfg, os.Getenv, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude := fixer.(*clireview.Fixer).CLI.(agentcli.Claude)
+	want := []agentcli.Mount{{Path: cfg.CLI.ClaudeSettings, ReadOnly: true}, {Path: cfg.CLI.ClaudeCredentials}}
+	if claude.CredentialsFile != cfg.CLI.ClaudeCredentials || !mountsEqual(claude.Sandbox.Mounts[2:], want) {
+		t.Fatalf("claude %+v sandbox %+v", claude, claude.Sandbox)
+	}
+}
