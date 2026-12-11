@@ -267,5 +267,6 @@ func (s *Server) runCITrigger(f forge.Forge, ref forge.PRRef, j job, log *slog.L
 		s.markNotRequired(ctx, f, pr, log)
 		return stop("disabled for repository", nil)
 	}
-	return s.round(f, ref, roundJob{n: 1, scope: state.ScopeFull, gen: ci.gen}, j, log)
+	rj := s.resumeRound(ref, roundJob{n: 1, scope: state.ScopeFull, gen: ci.gen}, pr, m, log)
+	return s.round(f, ref, rj, j, log)
 }

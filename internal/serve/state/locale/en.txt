@@ -12,8 +12,8 @@ status.running = Status: the review chain is running; merge waits until it ends.
 status.success = Status: the review chain ended; merge is allowed.
 status.failure = Status: the last round failed; merge is blocked until a new review succeeds.
 rounds_header = | Round | Reviewed | Real findings | Fixed | Fix commit |
-hint = Each round reviews, keeps the real findings, fixes them and pushes; the next round reviews the fix commit. Commands: `/review` (restart on the whole PR), `/review-commit` (restart on the latest commit).
-hint_mention = Each round reviews, keeps the real findings, fixes them and pushes; the next round reviews the fix commit. Commands: `@{bot} review` (restart on the whole PR), `@{bot} review-commit` (restart on the latest commit); `/review` and `/review-commit` also work.
+hint = Each round reviews, keeps the real findings, fixes them and pushes; the next round reviews the fix commit. Commands: `/review` (continue a failed chain from the failed round if nobody pushed since, else restart on the whole PR), `/review-commit` (restart on the latest commit).
+hint_mention = Each round reviews, keeps the real findings, fixes them and pushes; the next round reviews the fix commit. Commands: `@{bot} review` (continue a failed chain from the failed round if nobody pushed since, else restart on the whole PR), `@{bot} review-commit` (restart on the latest commit); `/review` and `/review-commit` also work.
 
 [coverage]
 partial = ⚠️ The review was partial: reviewed {reviewed}/{total} files. These files were not reviewed:
@@ -122,12 +122,12 @@ failure = OCR review failed; comment review to run it again
 
 [pending]
 round = Running {round}...
-failed = The last round failed. Comment `/review` to start the chain again.
+failed = The last round failed. Comment `/review` to continue the chain from the failed round.
 
 [command]
 error = Command failed: {reason}
-help = Supported commands: `/review [--effort=low|medium|high]` (restart the review chain on the whole PR) and `/review-commit` (restart it on the latest commit).
-help_mention = Supported commands: `@{bot} review [--effort=low|medium|high]` (restart the review chain on the whole PR) and `@{bot} review-commit` (restart it on the latest commit); `/review` and `/review-commit` also work.
+help = Supported commands: `/review [--effort=low|medium|high]` (continue a failed chain from the failed round if nobody pushed since, else restart it on the whole PR) and `/review-commit` (restart it on the latest commit).
+help_mention = Supported commands: `@{bot} review [--effort=low|medium|high]` (continue a failed chain from the failed round if nobody pushed since, else restart it on the whole PR) and `@{bot} review-commit` (restart it on the latest commit); `/review` and `/review-commit` also work.
 busy = A review is already in progress ({round}, scope: {scope}), so this command was ignored. Send it again after the current chain ends.
 scope_full = the whole PR
 scope_commit = the latest commit

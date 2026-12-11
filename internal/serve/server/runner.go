@@ -45,8 +45,11 @@ func (s *Server) process(ref forge.PRRef, j job) bool {
 		return false
 	case j.cmd != nil:
 		rj := roundJob{n: 1, scope: state.ScopeFull, gen: j.cmd.gen, effort: j.cmd.Effort}
-		if j.cmd.Kind == CommandReviewCommit {
+		switch j.cmd.Kind {
+		case CommandReviewCommit:
 			rj.scope = state.ScopeCommit
+		case CommandReview:
+			rj = s.resumeFailedChain(f, ref, rj, log)
 		}
 		err = s.round(f, ref, rj, j, log)
 	case j.round != nil:
@@ -61,6 +64,20 @@ func (s *Server) process(ref forge.PRRef, j job) bool {
 		return true
 	}
 	return false
+}
+
+// resumeFailedChain reads the chain of the PR for a review command and
+// continues a failed chain. A read that fails keeps the whole-PR round,
+// which reads the PR again and reports the failure itself.
+func (s *Server) resumeFailedChain(f forge.Forge, ref forge.PRRef, rj roundJob, log *slog.Logger) roundJob {
+	ctx, cancel := s.sideContext()
+	defer cancel()
+	pr, m, _, err := s.readChain(ctx, f, ref, log)
+	if err != nil {
+		log.Warn("read chain to resume; starting round 1", "error", err.Error())
+		return rj
+	}
+	return s.resumeRound(ref, rj, pr, m, log)
 }
 
 // repoConfig reads serve.json at the base SHA, never the PR head, so a PR

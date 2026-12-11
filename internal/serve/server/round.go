@@ -126,6 +126,31 @@ func (s *Server) startChainIfIdle(ref forge.PRRef, n int, scope string) (gen uin
 	return c.gen, busyChain{}, true
 }
 
+// resumeRound turns a round 1 start into the next round of a chain that
+// failed in the middle, when nobody pushed since the failure: the PR head is
+// still the fix commit the last finished round pushed, so rounds 1 to n-1
+// are already reviewed and fixed. A push by a person, a finished chain or a
+// failure in round 1 keeps the whole-PR round; round 1 continues through its
+// checkpoints. The round limit still applies when the round runs.
+func (s *Server) resumeRound(ref forge.PRRef, rj roundJob, pr forge.PR, m *state.Marker, log *slog.Logger) roundJob {
+	if m == nil || m.Status != state.ChainFailure || len(m.Rounds) == 0 {
+		return rj
+	}
+	last := m.Rounds[len(m.Rounds)-1]
+	if last.Fix == "" || last.Fix != pr.HeadSHA {
+		return rj
+	}
+	rj.n, rj.scope, rj.commit, rj.fixCommit = last.N+1, state.ScopeCommit, last.Fix, true
+	c := s.chain(ref)
+	s.chainMu.Lock()
+	if c.gen == rj.gen {
+		c.n, c.scope = rj.n, rj.scope
+	}
+	s.chainMu.Unlock()
+	log.Info("chain resumed", "round", rj.n, "commit", rj.commit)
+	return rj
+}
+
 // roundQueued records that a round of chain gen is queued. Every call is
 // paired with one round call, which ends it.
 func (s *Server) roundQueued(ref forge.PRRef, gen uint64, n int, scope string) {

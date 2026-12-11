@@ -666,7 +666,10 @@ func TestHeadMovedDuringFetch(t *testing.T) {
 		h.gh.setPR(pr)
 		h.ws.set(func(w *fakeWorkspaces) { w.fetchErr, w.branchErr = errTest, errTest })
 		h.gh.headAfter[ref.Key()] = sha2
-		if !h.command(ref, "/review", "c1") {
+		// A round job skips the chain read a review command makes first,
+		// so the moved head shows up during the checkout as intended.
+		gen := h.srv.restartChain(ref)
+		if !h.srv.process(ref, job{round: &roundJob{n: 1, scope: state.ScopeFull, gen: gen}, requestID: "r"}) {
 			t.Fatal("head moved must ask for a new run")
 		}
 		if len(h.rev.requests()) != 0 {

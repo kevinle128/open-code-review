@@ -893,8 +893,11 @@ round comments are separate comments.
 
 Commands in a PR comment:
 
-- `/review [--effort=low|medium|high]` starts a chain with round 1 on the
-  whole PR.
+- `/review [--effort=low|medium|high]` continues a failed chain from the
+  failed round when nobody pushed since the failure: the PR head is still the
+  fix commit of the last finished round, so the round that failed runs again
+  on that commit and reuses its saved review. A GitLab CI trigger does the
+  same. Otherwise it starts a new chain with round 1 on the whole PR.
 - `/review-commit` does the same, but round 1 covers only the latest commit.
 - A review command does not replace a chain that has a round running or
   waiting for a worker. The chain goes on, and the service replies with the
