@@ -66,7 +66,10 @@ type Sandbox struct {
 	Images   Images
 	CacheDir string
 	Mounts   []Mount
-	AddHosts []string
+	// ClaudeLogin is the copy of the Claude login file that Claude runs
+	// mount; nil when the host has no login file.
+	ClaudeLogin *LoginMirror
+	AddHosts    []string
 	// Network is the docker network of the container; empty means bridge.
 	Network string
 	Log     *slog.Logger

@@ -531,6 +531,40 @@ func TestSandboxNetwork(t *testing.T) {
 	}
 }
 
+func TestSandboxMountsTheClaudeLoginDirectoryReadOnly(t *testing.T) {
+	f := newSandboxFixture(t)
+	hostDir := t.TempDir()
+	login := filepath.Join(hostDir, ".credentials.json")
+	if err := os.WriteFile(login, []byte(`{"claudeAiOauth":{"accessToken":"first"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mirror, err := NewLoginMirror(login, filepath.Join(t.TempDir(), "claude-login"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "result": "{}"})
+	bin := writeScript(t, t.TempDir(), "claude", recorder(f.rec)+"echo '"+string(result)+"'\n")
+	sb := f.sb.WithMounts(Mount{Path: mirror.Dir(), ReadOnly: true})
+	c := Claude{Bin: bin, SettingsFile: writeSettings(t, `{"model":"sonnet"}`), CredentialsFile: login, Login: mirror, Sandbox: sb}
+	if _, err := c.Exec(context.Background(), f.inv("review")); err != nil {
+		t.Fatal(err)
+	}
+	runArgs := strings.Split(strings.TrimSpace(readFile(t, filepath.Join(f.dockerRec, "run-args"))), "\n")
+	mounts := argsAfter(runArgs, "--mount")
+	want := "type=bind,source=" + mirror.Dir() + ",target=" + mirror.Dir() + ",readonly"
+	if !hasCall(mounts, want) {
+		t.Fatalf("mounts %q miss %q", mounts, want)
+	}
+	for _, m := range mounts {
+		if strings.Contains(m, "source="+login) || strings.Contains(m, "source="+hostDir) {
+			t.Fatalf("the host login file or its directory is mounted: %q", m)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(f.run.Home, ".credentials.json")); err != nil || target != mirror.Path() {
+		t.Fatalf("run home link %q, %v; want %q", target, err, mirror.Path())
+	}
+}
+
 func TestSandboxWithProxyMountsTheCAAndUsesTheHostNetwork(t *testing.T) {
 	f := newSandboxFixture(t)
 	ca, bundle := filepath.Join(t.TempDir(), "ca.pem"), filepath.Join(t.TempDir(), "ca-bundle.pem")

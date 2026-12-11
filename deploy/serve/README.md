@@ -373,8 +373,8 @@ marker and the merge gate are the same for both; only `cli` has a
 | `OCR_SERVE_BATCH_LINES` | `1500` | Changed lines (insertions plus deletions) per review batch, `100`..`50000`. |
 | `OCR_SERVE_BATCH_FILES` | `25` | Files per review batch, `1`..`500`. |
 | `OCR_SERVE_BATCH_CONCURRENCY` | `1` | Review batches of one PR that run at the same time, `1`..`4`. Each is a full CLI run (and a sandbox container), on top of `OCR_SERVE_WORKERS`. |
-| `OCR_SERVE_CLAUDE_SETTINGS` | | Required with `claude`. The host `~/.claude/settings.json`. Each run's `CLAUDE_CONFIG_DIR` gets a `settings.json` with only its `env`, `model` and `advisorModel` keys, never hooks, plugins or permissions. Because `env` is copied, `env.ANTHROPIC_CUSTOM_HEADERS` of the host settings reaches Claude runs; for Agent-Memory set it to `x-memory-mode: off`. |
-| `OCR_SERVE_CLAUDE_CREDENTIALS` | | Optional. The host `~/.claude/.credentials.json`, the Claude Code login file. Each run's `CLAUDE_CONFIG_DIR` links `.credentials.json` to it, like `OCR_SERVE_CODEX_AUTH`. Mount it read-write so a token refresh reaches the host file. Empty: Claude runs get no login file and rely on `env` of the settings (for example a proxy). |
+| `OCR_SERVE_CLAUDE_SETTINGS` | | Required with `claude`. The host `~/.claude/settings.json`. Each run's `CLAUDE_CONFIG_DIR` gets a `settings.json` with only its `env`, `model` and `advisorModel` keys, never hooks, plugins or permissions. Because `env` is copied, `env.ANTHROPIC_CUSTOM_HEADERS` of the host settings reaches Claude runs; for Agent-Memory set it to `x-memory-mode: off`. The login is not in `settings.json`: see `OCR_SERVE_CLAUDE_CREDENTIALS`. |
+| `OCR_SERVE_CLAUDE_CREDENTIALS` | `.credentials.json` next to `OCR_SERVE_CLAUDE_SETTINGS`, when that file exists | The host Claude Code login file (`~/.claude/.credentials.json`, key `claudeAiOauth`). Each run's `CLAUDE_CONFIG_DIR` gets a link named `.credentials.json` to this file, not a copy, so a login that another tool renews while a run is going is read by the next request. A host that signs in only through `env` keys has no such file: leave it unset and no link is made. A set path must exist and be readable at startup. Without the docker sandbox the link points at the host file itself. With it, the link points at a copy the service keeps current (see the sandbox mounts). If a run replaces the link with a login of its own (a token refresh), the service writes that login back to the host file, so a rotated refresh token is not lost. |
 | `OCR_SERVE_AGY_BIN` | `agy` | Name on `PATH` or absolute path of the Antigravity CLI. |
 | `OCR_SERVE_AGY_TOKEN` | | Required with `agy`, unless `OCR_SERVE_AGY_GATEWAY_URL` is set. The host `~/.gemini/antigravity-cli/antigravity-oauth-token`. Each run home links to it; nothing else of the host `~/.gemini` is used. Mount it read-write so a token refresh reaches the host file. |
 | `OCR_SERVE_AGY_GATEWAY_URL` | empty | Absolute http(s) URL of an LLM gateway. It is a secret: the URL holds a key, so keep it in the secret store, never in a log, a ticket or a config dump (the service never prints it). When set, the agy run gets it as `AGY_LLM_GATEWAY_URL` (no other CLI does), agy sends every model request to it and needs no Google sign-in, so `OCR_SERVE_AGY_TOKEN` becomes optional. With both set, the token is still linked as before. |
@@ -428,7 +428,7 @@ The Komodo stack mounts these host paths (each one is a stack variable):
 | `/home/vtcm/.local/share/claude` (`OCR_HOST_CLAUDE_DIR`) | `/opt/claude` | read-only |
 | `/home/vtcm/.codex/packages/standalone` (`OCR_HOST_CODEX_DIR`) | `/opt/codex` | read-only |
 | `/home/vtcm/.codex` (`OCR_HOST_CODEX_HOME`) | `/opt/codex-home` | read-write; only `auth.json` is used |
-| `/home/vtcm/.claude` (`OCR_HOST_CLAUDE_HOME`) | `/opt/claude-home` | read-only; only the `env`, `model` and `advisorModel` keys of `settings.json` are used |
+| `/home/vtcm/.claude` (`OCR_HOST_CLAUDE_HOME`) | `/opt/claude-home` | read-only; only the `env`, `model` and `advisorModel` keys of `settings.json` and the login file `.credentials.json` are used |
 | `/home/vtcm/.local/bin/agy` (`OCR_HOST_AGY_BIN`) | `/opt/agy/agy` | read-only; the binary file |
 | `/home/vtcm/.gemini/antigravity-cli/antigravity-oauth-token` (`OCR_HOST_AGY_TOKEN`) | `/opt/agy-token/antigravity-oauth-token` | read-write; the token file only |
 | `/home/vtcm/ocr-review/skills` (`OCR_HOST_SKILL_DIR`) | `/opt/ocr-skills` | read-only |
@@ -669,7 +669,7 @@ the container as on the host:
 | The CLI install (see above) | read-only |
 | Codex: the directory of `OCR_SERVE_CODEX_AUTH` (`~/.codex`) | read-write, so a token refresh reaches the host; only `auth.json`, linked from the run home, is used |
 | Claude: `OCR_SERVE_CLAUDE_SETTINGS` | read-only; the run home holds the copy with only `env`, `model` and `advisorModel` |
-| Claude: `OCR_SERVE_CLAUDE_CREDENTIALS` (the file only), when set | read-write, so a token refresh reaches the host; linked from the run home |
+| Claude: copy of `OCR_SERVE_CLAUDE_CREDENTIALS`, the directory `$OCR_SERVE_DATA_DIR/claude-login` (mode 700), when the file exists | read-only; the run home links `.credentials.json` to the copy there; a login the run refreshes is written back to the host file by the service. The host login file and `~/.claude` are not mounted. The service refreshes the copy from the host file before each Claude run and every 30 seconds, by temp file and rename, so a login that the renewing tool replaces during a run reaches the running container |
 | agy: `OCR_SERVE_AGY_TOKEN` (the token file only), when set | read-write, so a token refresh reaches the host; linked from the run home. With `OCR_SERVE_AGY_GATEWAY_URL` and no token, nothing of the host `~/.gemini` is mounted |
 | `$OCR_SERVE_DATA_DIR/cache/{go,npm,nuget,cargo,pip}` | read-write toolchain caches |
 | `<run dir>/passwd`, `<run dir>/group` at `/etc/passwd`, `/etc/group` | read-only; give the service uid a user name, which some tools look up |
@@ -691,13 +691,13 @@ directory a stopped service left.
 
 What the AI can reach in the sandbox: the PR checkout, its own run
 directory, the skill, the CLI install, the host `~/.codex` directory (for
-codex), the Claude settings file (for claude), the agy token file (for agy),
+codex), the Claude settings file and a copy of the login file (for claude), the agy token file (for agy),
 the toolchain caches, and the network. What it cannot reach: any other host path (the service `.env`, the
 GitHub App key, the forge tokens, the docker socket, other checkouts), the
 host processes, and root in the container. Accepted risk: the network is
 open, because the CLI needs its API and the fix run needs package registries, so
 a CLI tricked by the PR content could still send the mounted auth file (and
-the rest of `~/.codex`, or the Claude settings with their API token) out.
+the rest of `~/.codex`, or the Claude settings with their API token or the Claude login) out.
 Run the service only on repositories whose authors you trust.
 
 ### OCR settings

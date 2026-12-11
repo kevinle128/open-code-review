@@ -4,6 +4,8 @@
 package serveconfig
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -203,5 +205,37 @@ func TestRequireServe_AgyGatewayReplacesToken(t *testing.T) {
 	cfg.CLI.AgyGatewayURL = "https://gw.example/k"
 	if err := cfg.RequireServe(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoad_ClaudeLoginFile(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "settings.json")
+	derived := filepath.Join(dir, ".credentials.json")
+	load := func(m map[string]string) CLIConfig {
+		t.Helper()
+		c, err := Load(env(m), files(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.CLI
+	}
+	if got := load(map[string]string{EnvClaudeSettings: settings}).ClaudeCredentials; got != "" {
+		t.Fatalf("login file %q without a file next to the settings", got)
+	}
+	if err := os.WriteFile(derived, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := load(map[string]string{EnvClaudeSettings: settings}).ClaudeCredentials; got != derived {
+		t.Fatalf("login file %q, want the one next to the settings", got)
+	}
+	if got := load(map[string]string{EnvClaudeSettings: settings, EnvClaudeCredentials: "/x/login.json"}).ClaudeCredentials; got != "/x/login.json" {
+		t.Fatalf("login file %q, want the configured one", got)
+	}
+	if got := load(nil).ClaudeCredentials; got != "" {
+		t.Fatalf("login file %q without settings", got)
+	}
+	if _, err := Load(env(map[string]string{EnvClaudeCredentials: "login.json"}), files(nil)); err == nil || !strings.Contains(err.Error(), EnvClaudeCredentials) {
+		t.Fatalf("a relative login path was accepted: %v", err)
 	}
 }

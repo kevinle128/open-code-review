@@ -102,7 +102,8 @@
 #   OCR_HOST_CODEX_HOME              Host Codex home holding auth.json;
 #                                    default /home/vtcm/.codex.
 #   OCR_HOST_CLAUDE_HOME             Host Claude config dir holding
-#                                    settings.json; default /home/vtcm/.claude.
+#                                    settings.json and .credentials.json;
+#                                    default /home/vtcm/.claude.
 #   OCR_HOST_SKILL_DIR               Review skill tree holding
 #                                    skills/ak-review-pr/SKILL.md; default
 #                                    /home/vtcm/ocr-review/skills.

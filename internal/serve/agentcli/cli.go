@@ -257,13 +257,20 @@ func codexStreamMessage(path string) (string, error) {
 // checkout mount, so its shell cannot change the checkout. SettingsFile is
 // the host settings.json; the run home gets a copy of its env, model and
 // advisorModel keys only, so the host's hooks, plugins and permission rules do not
-// apply. CredentialsFile, when set, is the host login file; the run home
-// links to it, so a token refresh reaches the host file.
+// apply. CredentialsFile is the host login file (.credentials.json), which
+// something else renews; the run home links to it, so a login written during a
+// run is read by the next request. It is optional: a host that signs in
+// through env keys has none. In a sandbox, Login is set as well: the link
+// points into its mounted directory, which the run refreshes first, so a
+// login replaced during a run reaches the container. If the run replaces the
+// link with a login of its own (a token refresh), that login is written back
+// to CredentialsFile, so a rotated refresh token is not lost.
 type Claude struct {
 	Bin             string
 	Model           string
 	SettingsFile    string
 	CredentialsFile string
+	Login           *LoginMirror
 	Sandbox         *Sandbox
 	Proxy           Proxy
 }
@@ -279,12 +286,21 @@ func (c Claude) Exec(ctx context.Context, inv Invocation) (string, error) {
 	if err := writeClaudeSettings(c.SettingsFile, filepath.Join(inv.Run.Home, "settings.json")); err != nil {
 		return "", err
 	}
-	if c.CredentialsFile != "" {
-		link := filepath.Join(inv.Run.Home, ".credentials.json")
-		if err := os.Symlink(c.CredentialsFile, link); err != nil {
-			return "", fmt.Errorf("link claude credentials: %w", err)
+	target := c.CredentialsFile
+	if c.Login != nil {
+		if err := c.Login.Refresh(); err != nil {
+			return "", err
 		}
-		defer syncAuthBack(link, c.CredentialsFile)
+		target = c.Login.Path()
+	}
+	if target != "" {
+		link := filepath.Join(inv.Run.Home, loginName)
+		if err := os.Symlink(target, link); err != nil {
+			return "", fmt.Errorf("link claude login: %w", err)
+		}
+		if c.CredentialsFile != "" {
+			defer syncAuthBack(link, c.CredentialsFile)
+		}
 	}
 	mode, tools := "default", claudeReadTools
 	if inv.Edit {
