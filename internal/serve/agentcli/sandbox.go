@@ -81,6 +81,17 @@ func (s *Sandbox) WithMounts(m ...Mount) *Sandbox {
 	return &c
 }
 
+// WithProxy returns a copy of s set up for a CLI that sends its traffic
+// through proxy: the CA files are mounted read-only and the container joins
+// the host network, since the proxy listens on the host loopback only. The
+// trade-off is that PR code in the container can reach host loopback services.
+func (s *Sandbox) WithProxy(proxy Proxy) *Sandbox {
+	if proxy.URL == "" {
+		return s
+	}
+	return s.WithMounts(Mount{Path: proxy.CA, ReadOnly: true}, Mount{Path: proxy.CABundle, ReadOnly: true}).WithNetwork("host")
+}
+
 // WithNetwork returns a copy of s that runs its containers on network.
 func (s *Sandbox) WithNetwork(network string) *Sandbox {
 	c := *s

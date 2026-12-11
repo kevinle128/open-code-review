@@ -257,6 +257,14 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 			return nil, fmt.Errorf("%s: %w", serveconfig.EnvClaudeCredentials, err)
 		}
 	}
+	proxy := agentcli.Proxy{URL: sc.Proxy, CA: sc.ProxyCA, CABundle: sc.ProxyCABundle}
+	if proxy.URL != "" {
+		for _, f := range []struct{ env, path string }{{serveconfig.EnvSandboxProxyCA, proxy.CA}, {serveconfig.EnvSandboxProxyCABundle, proxy.CABundle}} {
+			if err := readable(f.path); err != nil {
+				return nil, fmt.Errorf("%s: %w", f.env, err)
+			}
+		}
+	}
 	if sb != nil {
 		var installDir string
 		if bin, installDir, err = sandboxInstall(bin, s.installDir); err != nil {
@@ -266,6 +274,8 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 		if name == serveconfig.CLIAgy {
 			sb = sb.WithNetwork(sc.AgyNetwork)
 		}
+		// Applied after the agy network, so the proxy's host network wins.
+		sb = sb.WithProxy(proxy)
 		if hasCred {
 			sb = sb.WithMounts(s.credMount)
 		}
@@ -276,11 +286,11 @@ func buildAgentCLI(c serveconfig.CLIConfig, sc serveconfig.SandboxConfig, sb *ag
 	}
 	switch name {
 	case serveconfig.CLIClaude:
-		return agentcli.Claude{Bin: bin, Model: c.ClaudeModel, SettingsFile: s.cred, CredentialsFile: c.ClaudeCredentials, Sandbox: sb}, nil
+		return agentcli.Claude{Bin: bin, Model: c.ClaudeModel, SettingsFile: s.cred, CredentialsFile: c.ClaudeCredentials, Sandbox: sb, Proxy: proxy}, nil
 	case serveconfig.CLIAgy:
-		return agentcli.Agy{Bin: bin, Model: c.AgyModel, Effort: c.AgyEffort, TokenFile: s.cred, GatewayURL: c.AgyGatewayURL, Sandbox: sb, MaxInstructionBytes: c.MaxInstructionBytes}, nil
+		return agentcli.Agy{Bin: bin, Model: c.AgyModel, Effort: c.AgyEffort, TokenFile: s.cred, GatewayURL: c.AgyGatewayURL, Sandbox: sb, Proxy: proxy, MaxInstructionBytes: c.MaxInstructionBytes}, nil
 	}
-	return agentcli.Codex{Bin: bin, Model: c.CodexModel, Effort: c.CodexEffort, AuthFile: s.cred, ConfigFile: c.CodexConfig, Sandbox: sb}, nil
+	return agentcli.Codex{Bin: bin, Model: c.CodexModel, Effort: c.CodexEffort, AuthFile: s.cred, ConfigFile: c.CodexConfig, Sandbox: sb, Proxy: proxy}, nil
 }
 
 // sandboxInstall resolves the binary through its links, since a link on

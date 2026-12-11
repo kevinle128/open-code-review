@@ -57,6 +57,22 @@ func (inv Invocation) env(extra ...string) []string {
 	return append(BaseEnv(getenv, inv.Run.Home, inv.Run.Tmp), extra...)
 }
 
+// Proxy is the local HTTPS forward proxy a CLI sends its provider traffic
+// through. The zero value means no proxy. CA is the proxy CA certificate;
+// CABundle is the system roots plus that CA.
+type Proxy struct {
+	URL, CA, CABundle string
+}
+
+// env returns the proxy variables and the trust variable naming trustFile,
+// or nothing without a proxy.
+func (p Proxy) env(trustVar, trustFile string) []string {
+	if p.URL == "" {
+		return nil
+	}
+	return []string{"HTTPS_PROXY=" + p.URL, "https_proxy=" + p.URL, trustVar + "=" + trustFile}
+}
+
 // execute runs p as a child process, or inside a container when sb is set.
 func execute(ctx context.Context, sb *Sandbox, inv Invocation, p Process) error {
 	if sb == nil {
@@ -97,6 +113,7 @@ type Codex struct {
 	AuthFile   string
 	ConfigFile string
 	Sandbox    *Sandbox
+	Proxy      Proxy
 }
 
 // Name implements CLI.
@@ -133,7 +150,7 @@ func (c Codex) Exec(ctx context.Context, inv Invocation) (string, error) {
 		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", c.Effort))
 	}
 	args = append(args, "-")
-	p, err := inv.process(c.Bin, args, inv.env("CODEX_HOME="+inv.Run.Home))
+	p, err := inv.process(c.Bin, args, inv.env(append([]string{"CODEX_HOME=" + inv.Run.Home}, c.Proxy.env("CODEX_CA_CERTIFICATE", c.Proxy.CA)...)...))
 	if err != nil {
 		return "", err
 	}
@@ -248,6 +265,7 @@ type Claude struct {
 	SettingsFile    string
 	CredentialsFile string
 	Sandbox         *Sandbox
+	Proxy           Proxy
 }
 
 // Name implements CLI.
@@ -287,8 +305,9 @@ func (c Claude) Exec(ctx context.Context, inv Invocation) (string, error) {
 	for _, d := range inv.ReadDirs {
 		args = append(args, "--add-dir", d)
 	}
-	env := inv.env("CLAUDE_CONFIG_DIR="+inv.Run.Home,
-		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+	env := inv.env(append([]string{"CLAUDE_CONFIG_DIR=" + inv.Run.Home,
+		"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"},
+		c.Proxy.env("NODE_EXTRA_CA_CERTS", c.Proxy.CA)...)...)
 	p, err := inv.process(c.Bin, args, env)
 	if err != nil {
 		return "", err

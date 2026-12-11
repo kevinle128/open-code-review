@@ -530,3 +530,39 @@ func TestSandboxNetwork(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxWithProxyMountsTheCAAndUsesTheHostNetwork(t *testing.T) {
+	f := newSandboxFixture(t)
+	ca, bundle := filepath.Join(t.TempDir(), "ca.pem"), filepath.Join(t.TempDir(), "ca-bundle.pem")
+	proxy := Proxy{URL: "http://ocr:x@127.0.0.1:18463", CA: ca, CABundle: bundle}
+	result, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "result": "{}"})
+	bin := writeScript(t, t.TempDir(), "claude", recorder(f.rec)+"echo '"+string(result)+"'\n")
+	c := Claude{Bin: bin, SettingsFile: writeSettings(t, `{"model":"sonnet"}`), Sandbox: f.sb.WithNetwork("bridge").WithProxy(proxy), Proxy: proxy}
+	if _, err := c.Exec(context.Background(), f.inv("review")); err != nil {
+		t.Fatal(err)
+	}
+	runArgs := readFile(t, filepath.Join(f.dockerRec, "run-args"))
+	for _, want := range []string{"--network\nhost\n",
+		"type=bind,source=" + ca + ",target=" + ca + ",readonly\n",
+		"type=bind,source=" + bundle + ",target=" + bundle + ",readonly\n"} {
+		if !strings.Contains(runArgs, want) {
+			t.Errorf("run args miss %q:\n%s", want, runArgs)
+		}
+	}
+	env := readFile(t, filepath.Join(f.rec, "env"))
+	for _, want := range []string{"HTTPS_PROXY=" + proxy.URL + "\n", "https_proxy=" + proxy.URL + "\n", "NODE_EXTRA_CA_CERTS=" + ca + "\n"} {
+		if !strings.Contains(env, want) {
+			t.Errorf("container env misses %q", want)
+		}
+	}
+	if strings.Contains(runArgs, proxy.URL) {
+		t.Error("proxy URL is in the docker arguments")
+	}
+}
+
+func TestSandboxWithoutAProxyChangesNothing(t *testing.T) {
+	f := newSandboxFixture(t)
+	if got := f.sb.WithProxy(Proxy{}); got != f.sb {
+		t.Fatal("an empty proxy changed the sandbox")
+	}
+}
