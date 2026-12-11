@@ -479,3 +479,62 @@ func TestBuildAgentCLIUsesHostNetworkOnlyForAgy(t *testing.T) {
 		t.Fatalf("agy default network %q", n)
 	}
 }
+
+func TestBuildAgentCLIProxy(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, mode os.FileMode) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cred := write("cred", 0o600)
+	ca, bundle := write("ca.pem", 0o600), write("ca-bundle.pem", 0o600)
+	c := serveconfig.CLIConfig{CodexBin: write("codex", 0o700), CodexAuth: cred, AgyBin: write("agy", 0o700), AgyGatewayURL: "https://gw.example/k"}
+	sc := serveconfig.SandboxConfig{AgyNetwork: serveconfig.NetworkBridge,
+		Proxy: "http://ocr:x@127.0.0.1:18463", ProxyCA: ca, ProxyCABundle: bundle}
+	for _, name := range []string{serveconfig.CLICodex, serveconfig.CLIAgy} {
+		cli, err := buildAgentCLI(c, sc, &agentcli.Sandbox{}, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sb *agentcli.Sandbox
+		var p agentcli.Proxy
+		switch v := cli.(type) {
+		case agentcli.Codex:
+			sb, p = v.Sandbox, v.Proxy
+		case agentcli.Agy:
+			sb, p = v.Sandbox, v.Proxy
+		}
+		if sb.Network != "host" || p.URL != sc.Proxy || p.CA != ca || p.CABundle != bundle {
+			t.Fatalf("%s: network %q proxy %+v", name, sb.Network, p)
+		}
+		mounted := map[string]bool{}
+		for _, m := range sb.Mounts {
+			mounted[m.Path] = m.ReadOnly
+		}
+		if !mounted[ca] || !mounted[bundle] {
+			t.Fatalf("%s: CA files are not mounted read-only: %v", name, sb.Mounts)
+		}
+	}
+	// Without a sandbox the proxy still reaches the CLI.
+	cli, err := buildAgentCLI(c, sc, nil, serveconfig.CLICodex)
+	if err != nil || cli.(agentcli.Codex).Proxy.URL != sc.Proxy {
+		t.Fatalf("no sandbox: %v", err)
+	}
+	// Unset proxy leaves the sandbox as before.
+	sc.Proxy = ""
+	cli, err = buildAgentCLI(c, sc, &agentcli.Sandbox{}, serveconfig.CLICodex)
+	if err != nil || cli.(agentcli.Codex).Sandbox.Network != "" || len(cli.(agentcli.Codex).Sandbox.Mounts) != 2 {
+		t.Fatalf("unset proxy: %v %+v", err, cli.(agentcli.Codex).Sandbox)
+	}
+	sc.Proxy, sc.ProxyCA = "http://127.0.0.1:1", filepath.Join(dir, "missing.pem")
+	if _, err := buildAgentCLI(c, sc, nil, serveconfig.CLICodex); err == nil || !strings.Contains(err.Error(), serveconfig.EnvSandboxProxyCA) {
+		t.Fatalf("missing CA: %v", err)
+	}
+	sc.ProxyCA, sc.ProxyCABundle = ca, filepath.Join(dir, "missing.pem")
+	if _, err := buildAgentCLI(c, sc, nil, serveconfig.CLICodex); err == nil || !strings.Contains(err.Error(), serveconfig.EnvSandboxProxyCABundle) {
+		t.Fatalf("missing bundle: %v", err)
+	}
+}

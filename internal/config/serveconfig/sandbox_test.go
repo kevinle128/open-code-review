@@ -173,3 +173,75 @@ func TestSandboxAgyNetwork(t *testing.T) {
 		t.Fatal("want an error for an invalid network")
 	}
 }
+
+func TestLoad_SandboxProxy(t *testing.T) {
+	base := map[string]string{
+		EnvSandboxProxy: "http://ocr:x@127.0.0.1:18463", EnvSandboxProxyCA: "/ca/ca.pem", EnvSandboxProxyCABundle: "/ca/ca-bundle.pem",
+	}
+	c, err := Load(env(base), files(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Sandbox.Proxy != base[EnvSandboxProxy] || c.Sandbox.ProxyCA != "/ca/ca.pem" || c.Sandbox.ProxyCABundle != "/ca/ca-bundle.pem" {
+		t.Fatalf("proxy %+v", c.Sandbox)
+	}
+	for _, u := range []string{"http://localhost:1", "http://[::1]:1", "http://127.1.2.3:9"} {
+		base[EnvSandboxProxy] = u
+		if _, err := Load(env(base), files(nil)); err != nil {
+			t.Fatalf("%s: %v", u, err)
+		}
+	}
+}
+
+func TestLoad_InvalidSandboxProxy(t *testing.T) {
+	ca := map[string]string{EnvSandboxProxyCA: "/ca/ca.pem", EnvSandboxProxyCABundle: "/ca/b.pem"}
+	with := func(kv map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range ca {
+			m[k] = v
+		}
+		for k, v := range kv {
+			m[k] = v
+		}
+		return m
+	}
+	cases := map[string]map[string]string{
+		EnvSandboxProxy:         with(map[string]string{EnvSandboxProxy: "https://127.0.0.1:1"}),
+		EnvSandboxProxyCA:       {EnvSandboxProxy: "http://127.0.0.1:1", EnvSandboxProxyCABundle: "/ca/b.pem"},
+		EnvSandboxProxyCABundle: {EnvSandboxProxy: "http://127.0.0.1:1", EnvSandboxProxyCA: "/ca/ca.pem"},
+	}
+	for _, bad := range []string{"http://proxy.example:1", "http://127.0.0.1", "127.0.0.1:1"} {
+		cases[EnvSandboxProxy+" "+bad] = with(map[string]string{EnvSandboxProxy: bad})
+	}
+	cases[EnvSandboxProxyCA+" relative"] = with(map[string]string{EnvSandboxProxy: "http://127.0.0.1:1", EnvSandboxProxyCA: "ca.pem"})
+	for name, vars := range cases {
+		t.Run(name, func(t *testing.T) {
+			key, _, _ := strings.Cut(name, " ")
+			_, err := Load(env(vars), files(nil))
+			if err == nil || !strings.Contains(err.Error(), key) {
+				t.Fatalf("err %v", err)
+			}
+		})
+	}
+	// The URL may carry a caller name, so it stays out of the error.
+	_, err := Load(env(with(map[string]string{EnvSandboxProxy: "http://secretname:x@proxy.example:1"})), files(nil))
+	if err == nil || strings.Contains(err.Error(), "secretname") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestRequireServe_SandboxRejectsCommaProxyPaths(t *testing.T) {
+	base := map[string]string{
+		EnvGitLabURL: "https://git.example.com", EnvGitLabToken: "t", EnvGitLabWebhookSecret: "s",
+		EnvSkillDir: "/skills", EnvCodexAuth: "/codex/auth.json", EnvClaudeSettings: "/claude/settings.json",
+		EnvSandbox: SandboxDocker, EnvSandboxProxy: "http://127.0.0.1:1",
+		EnvSandboxProxyCA: "/ca,x/ca.pem", EnvSandboxProxyCABundle: "/ca/b.pem",
+	}
+	c, err := Load(env(base), files(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RequireServe(); err == nil || !strings.Contains(err.Error(), EnvSandboxProxyCA) {
+		t.Fatalf("err %v", err)
+	}
+}

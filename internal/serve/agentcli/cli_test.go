@@ -479,3 +479,54 @@ func TestClaudeExecWithoutALoginFileLinksNothing(t *testing.T) {
 		t.Fatalf("login file link: %v", err)
 	}
 }
+
+func TestProxyEnvPerCLI(t *testing.T) {
+	proxy := Proxy{URL: "http://ocr:x@127.0.0.1:18463", CA: "/ca/ca.pem", CABundle: "/ca/ca-bundle.pem"}
+	ctx := context.Background()
+	type run func(f fixture, p Proxy) error
+	cases := []struct {
+		name  string
+		run   run
+		trust string
+	}{
+		{"codex", func(f fixture, p Proxy) error {
+			bin := writeScript(t, t.TempDir(), "codex", recorder(f.rec)+codexOut+`printf '{}' > "$out"`+"\n")
+			_, err := Codex{Bin: bin, AuthFile: filepath.Join(t.TempDir(), "auth.json"), Proxy: p}.Exec(ctx, f.inv("p"))
+			return err
+		}, "CODEX_CA_CERTIFICATE=/ca/ca.pem"},
+		{"claude", func(f fixture, p Proxy) error {
+			result, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "result": "{}"})
+			bin := writeScript(t, t.TempDir(), "claude", recorder(f.rec)+"echo '"+string(result)+"'\n")
+			_, err := Claude{Bin: bin, SettingsFile: writeSettings(t, `{}`), Proxy: p}.Exec(ctx, f.inv("p"))
+			return err
+		}, "NODE_EXTRA_CA_CERTS=/ca/ca.pem"},
+		{"agy", func(f fixture, p Proxy) error {
+			_, err := Agy{Bin: fakeAgy(t, t.TempDir(), f.rec, agyOK), TokenFile: agyToken(t), Proxy: p}.Exec(ctx, f.inv("p"))
+			return err
+		}, "SSL_CERT_FILE=/ca/ca-bundle.pem"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if err := tc.run(f, proxy); err != nil {
+				t.Fatal(err)
+			}
+			env := readFile(t, filepath.Join(f.rec, "env"))
+			for _, want := range []string{"HTTPS_PROXY=" + proxy.URL + "\n", "https_proxy=" + proxy.URL + "\n", tc.trust + "\n"} {
+				if !strings.Contains(env, want) {
+					t.Errorf("env misses %q", want)
+				}
+			}
+			g := newFixture(t)
+			if err := tc.run(g, Proxy{}); err != nil {
+				t.Fatal(err)
+			}
+			env = readFile(t, filepath.Join(g.rec, "env"))
+			for _, absent := range []string{"HTTPS_PROXY", "https_proxy", "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE"} {
+				if strings.Contains(env, absent+"=") {
+					t.Errorf("env holds %s without a proxy", absent)
+				}
+			}
+		})
+	}
+}

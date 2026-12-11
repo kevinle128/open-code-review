@@ -59,6 +59,7 @@ type Agy struct {
 	TokenFile  string
 	GatewayURL string
 	Sandbox    *Sandbox
+	Proxy      Proxy
 	// MaxInstructionBytes caps the repository instruction text in the
 	// prompt; zero means DefaultMaxInstructionBytes.
 	MaxInstructionBytes int
@@ -86,6 +87,8 @@ func (a Agy) Exec(ctx context.Context, inv Invocation) (string, error) {
 	if a.GatewayURL != "" {
 		extraEnv = append(extraEnv, agyGatewayEnv+"="+a.GatewayURL)
 	}
+	// agy is a Go program: SSL_CERT_FILE replaces its roots, so it needs the bundle.
+	extraEnv = append(extraEnv, a.Proxy.env("SSL_CERT_FILE", a.Proxy.CABundle)...)
 
 	full := inv
 	full.Prompt = agyPreface(inv.RepoDir) + RepoInstructions(inv.RepoDir, inv.Files, a.MaxInstructionBytes) + inv.Prompt
