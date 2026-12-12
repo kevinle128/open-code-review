@@ -334,6 +334,37 @@ func TestClaudeExecResultErrors(t *testing.T) {
 	}
 }
 
+func TestClaudeExecShowsWhyARunFailed(t *testing.T) {
+	const body = `{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Failed to authenticate. API Error: 401 OAuth access token has expired"}`
+	for _, tc := range []struct{ name, exit string }{{"exit 1", "exit 1"}, {"exit 0", "exit 0"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			out := filepath.Join(t.TempDir(), "out")
+			if err := os.WriteFile(out, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			bin := writeScript(t, t.TempDir(), "claude", "cat >/dev/null; cat "+out+"\n"+tc.exit+"\n")
+			_, err := Claude{Bin: bin, SettingsFile: writeSettings(t, "{}")}.Exec(context.Background(), f.inv("p"))
+			if err == nil || !strings.Contains(err.Error(), "API status 401") || !strings.Contains(err.Error(), "OAuth access token has expired") {
+				t.Fatalf("err %v", err)
+			}
+			if tc.exit == "exit 1" && !strings.Contains(err.Error(), "exited with code 1") {
+				t.Fatalf("err %v", err)
+			}
+		})
+	}
+}
+
+func TestClaudeExecKeepsTheExitErrorWithoutAResult(t *testing.T) {
+	f := newFixture(t)
+	bin := writeScript(t, t.TempDir(), "claude", "cat >/dev/null; echo boom >&2; exit 1\n")
+	_, err := Claude{Bin: bin, SettingsFile: writeSettings(t, "{}")}.Exec(context.Background(), f.inv("p"))
+	var ee *ExitError
+	if !errors.As(err, &ee) || strings.Contains(err.Error(), "claude reported") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func TestClaudeExecSetupErrors(t *testing.T) {
 	bin := writeScript(t, t.TempDir(), "claude", "exit 2\n")
 	cases := []struct {

@@ -329,6 +329,11 @@ func (c Claude) Exec(ctx context.Context, inv Invocation) (string, error) {
 		return "", err
 	}
 	if err := execute(ctx, c.Sandbox, inv, p); err != nil {
+		// claude prints its failure reason as a JSON result on stdout and leaves stderr empty.
+		var reported *claudeError
+		if _, perr := claudeResult(p.Stdout); errors.As(perr, &reported) {
+			return "", fmt.Errorf("%w (%v)", err, perr)
+		}
 		return "", err
 	}
 	return claudeResult(p.Stdout)
@@ -426,6 +431,13 @@ func writeClaudeSettings(src, dst string) error {
 	return nil
 }
 
+// claudeError is a failure that claude reported in its JSON result.
+type claudeError struct {
+	msg string
+}
+
+func (e *claudeError) Error() string { return e.msg }
+
 // claudeResult reads the result object of `claude -p --output-format json`.
 func claudeResult(path string) (string, error) {
 	b, err := os.ReadFile(path)
@@ -437,12 +449,17 @@ func claudeResult(path string) (string, error) {
 		Subtype string `json:"subtype"`
 		IsError bool   `json:"is_error"`
 		Result  string `json:"result"`
+		Status  int    `json:"api_error_status"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(b), &res); err != nil {
 		return "", fmt.Errorf("claude output is not a JSON result: %w", err)
 	}
 	if res.IsError {
-		return "", fmt.Errorf("claude reported an error (%s): %s", res.Subtype, truncate(res.Result, stderrTail))
+		kind := res.Subtype
+		if res.Status != 0 {
+			kind = fmt.Sprintf("%s, API status %d", kind, res.Status)
+		}
+		return "", &claudeError{msg: fmt.Sprintf("claude reported an error (%s): %s", kind, truncate(res.Result, stderrTail))}
 	}
 	if strings.TrimSpace(res.Result) == "" {
 		return "", errors.New("claude returned an empty result")
