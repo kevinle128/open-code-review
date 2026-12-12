@@ -155,6 +155,13 @@ func (c Codex) Exec(ctx context.Context, inv Invocation) (string, error) {
 		return "", err
 	}
 	if err := execute(ctx, c.Sandbox, inv, p); err != nil {
+		// codex --json reports why it failed on stdout, not on stderr.
+		var exitErr *ExitError
+		if errors.As(err, &exitErr) && exitErr.Stderr == "" {
+			if _, failure, _ := codexStream(p.Stdout); failure != "" {
+				exitErr.Stderr = truncate(failure, stderrTail)
+			}
+		}
 		return "", err
 	}
 	if b, err := os.ReadFile(last); err == nil && strings.TrimSpace(string(b)) != "" {
@@ -199,12 +206,27 @@ func syncAuthBack(link, host string) {
 // stream. Two event shapes are read: the item events of current releases
 // and the msg events of older ones.
 func codexStreamMessage(path string) (string, error) {
+	msg, failure, err := codexStream(path)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(msg) != "" {
+		return msg, nil
+	}
+	if failure != "" {
+		return "", fmt.Errorf("codex failed: %s", truncate(failure, stderrTail))
+	}
+	return "", errors.New("codex returned no agent message")
+}
+
+// codexStream returns the last agent message and the last failure message
+// of a `codex exec --json` stream.
+func codexStream(path string) (msg, failure string, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("read codex output: %w", err)
+		return "", "", fmt.Errorf("read codex output: %w", err)
 	}
 	defer f.Close()
-	var msg, failure string
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64<<10), 64<<20)
 	for sc.Scan() {
@@ -238,15 +260,9 @@ func codexStreamMessage(path string) (string, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return "", fmt.Errorf("read codex output: %w", err)
+		return "", "", fmt.Errorf("read codex output: %w", err)
 	}
-	if strings.TrimSpace(msg) != "" {
-		return msg, nil
-	}
-	if failure != "" {
-		return "", fmt.Errorf("codex failed: %s", truncate(failure, stderrTail))
-	}
-	return "", errors.New("codex returned no agent message")
+	return msg, failure, nil
 }
 
 // Claude runs `claude -p` with only the read tools, or for an Edit run the

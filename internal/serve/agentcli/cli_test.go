@@ -253,6 +253,17 @@ func TestCodexExecErrors(t *testing.T) {
 	}
 }
 
+func TestCodexExecExitErrorCarriesStreamFailure(t *testing.T) {
+	f := newFixture(t)
+	bin := writeScript(t, t.TempDir(), "codex", `echo '{"type":"error","message":"usage limit reached"}'; exit 1`+"\n")
+	_, err := (Codex{Bin: bin, AuthFile: "/a"}).Exec(context.Background(), f.inv("p"))
+	var exitErr *ExitError
+	if !errors.As(err, &exitErr) || exitErr.Code != 1 ||
+		!strings.Contains(err.Error(), "exited with code 1") || !strings.Contains(err.Error(), "usage limit reached") {
+		t.Fatalf("err %v", err)
+	}
+}
+
 func writeSettings(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "settings.json")
