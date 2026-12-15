@@ -158,23 +158,8 @@ func TestPushValidatesInput(t *testing.T) {
 	}
 }
 
-func TestCommitRefusesTamperedCheckout(t *testing.T) {
+func TestCommitRefusesMovedCheckout(t *testing.T) {
 	ctx := context.Background()
-	t.Run("config", func(t *testing.T) {
-		ws := fetchBranch(t, newRemote(t))
-		cfg := filepath.Join(ws.Dir(), ".git", "config")
-		b, err := os.ReadFile(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(cfg, append(b, []byte("[url \"https://evil.test/\"]\n\tinsteadOf = file://\n")...), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		write(t, ws.Dir(), "a.txt", "x\n")
-		if _, _, err := ws.Commit(ctx, botIdent, "fix: x"); err == nil || !strings.Contains(err.Error(), "config") {
-			t.Fatalf("err = %v", err)
-		}
-	})
 	t.Run("agent commit", func(t *testing.T) {
 		ws := fetchBranch(t, newRemote(t))
 		write(t, ws.Dir(), "a.txt", "x\n")
@@ -196,15 +181,6 @@ func TestCommitRefusesTamperedCheckout(t *testing.T) {
 			if _, _, err := ws.Commit(ctx, id, "fix: x"); err == nil {
 				t.Fatalf("identity %+v accepted", id)
 			}
-		}
-	})
-	t.Run("missing config", func(t *testing.T) {
-		ws := fetchBranch(t, newRemote(t))
-		if err := os.Remove(filepath.Join(ws.Dir(), ".git", "config")); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := ws.Commit(ctx, botIdent, "fix: x"); err == nil {
-			t.Fatal("missing config accepted")
 		}
 	})
 }
@@ -380,12 +356,44 @@ func TestRebaseValidatesInput(t *testing.T) {
 	if _, err := ws.Rebase(ctx, botIdent, gone, r.head); err == nil || errors.Is(err, review.ErrRebaseConflict) {
 		t.Fatalf("deleted branch: %v", err)
 	}
+}
+
+func TestRebaseRestoresChangedConfig(t *testing.T) {
+	r := newRemote(t)
+	ws := fetchBranch(t, r)
 	cfg := filepath.Join(ws.Dir(), ".git", "config")
-	f, _ := os.OpenFile(cfg, os.O_APPEND|os.O_WRONLY, 0)
-	_, _ = f.WriteString("[url \"https://evil.test/\"]\n\tinsteadOf = file://\n")
-	_ = f.Close()
-	if _, err := ws.Rebase(ctx, botIdent, branchSpec(r), r.head); err == nil || !strings.Contains(err.Error(), "config changed") {
-		t.Fatalf("tampered config: %v", err)
+	orig := readFile(t, cfg)
+	appendFile(t, cfg, "[url \"https://evil.test/\"]\n\tinsteadOf = file://\n")
+	// Replaying the head on itself is an empty pick, which is a conflict
+	// here; the config is restored before that point.
+	if _, err := ws.Rebase(context.Background(), botIdent, branchSpec(r), r.head); err != nil && !errors.Is(err, review.ErrRebaseConflict) {
+		t.Fatalf("rebase: %v", err)
+	}
+	if got := readFile(t, cfg); got != orig {
+		t.Fatalf("config not restored:\n%s", got)
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func appendFile(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -408,4 +416,127 @@ func TestPushEnvForcesEnglish(t *testing.T) {
 	if last["LC_ALL"] != "C" || last["LANGUAGE"] != "" {
 		t.Fatalf("LC_ALL=%q LANGUAGE=%q", last["LC_ALL"], last["LANGUAGE"])
 	}
+}
+
+func TestCommitRestoresChangedConfig(t *testing.T) {
+	ctx := context.Background()
+	t.Run("hooks path", func(t *testing.T) {
+		ws := fetchBranch(t, newRemote(t))
+		cfg := filepath.Join(ws.Dir(), ".git", "config")
+		orig := readFile(t, cfg)
+		appendFile(t, cfg, "[core]\n\thooksPath = .husky/_\n")
+		write(t, ws.Dir(), "a.txt", "x\n")
+		if _, changed, err := ws.Commit(ctx, botIdent, "fix: x"); err != nil || !changed {
+			t.Fatalf("commit: changed=%v err=%v", changed, err)
+		}
+		if got := readFile(t, cfg); got != orig {
+			t.Fatalf("config not restored:\n%s", got)
+		}
+	})
+	t.Run("url rewrite before push", func(t *testing.T) {
+		r := newRemote(t)
+		ws := fetchBranch(t, r)
+		cfg := filepath.Join(ws.Dir(), ".git", "config")
+		orig := readFile(t, cfg)
+		write(t, ws.Dir(), "a.txt", "x\n")
+		sha, _, err := ws.Commit(ctx, botIdent, "fix: x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dead := filepath.Join(t.TempDir(), "elsewhere.git")
+		appendFile(t, cfg, "[url \"file://"+dead+"\"]\n\tinsteadOf = "+r.url+"\n")
+		if err := ws.Push(ctx, branchSpec(r), sha); err != nil {
+			t.Fatalf("push: %v", err)
+		}
+		if got := git(t, r.dir, "rev-parse", "refs/heads/feature"); got != sha {
+			t.Fatalf("remote branch at %s, want %s", got, sha)
+		}
+		if got := readFile(t, cfg); got != orig {
+			t.Fatalf("config not restored:\n%s", got)
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		ws := fetchBranch(t, newRemote(t))
+		cfg := filepath.Join(ws.Dir(), ".git", "config")
+		orig := readFile(t, cfg)
+		const other = "[core]\n\thooksPath = /tmp/x\n"
+		target := filepath.Join(t.TempDir(), "other")
+		if err := os.WriteFile(target, []byte(other), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, cfg); err != nil {
+			t.Fatal(err)
+		}
+		write(t, ws.Dir(), "a.txt", "x\n")
+		if _, _, err := ws.Commit(ctx, botIdent, "fix: x"); err != nil {
+			t.Fatal(err)
+		}
+		if fi, err := os.Lstat(cfg); err != nil || !fi.Mode().IsRegular() {
+			t.Fatalf("config is not a regular file: %v %v", fi, err)
+		}
+		if got := readFile(t, cfg); got != orig {
+			t.Fatalf("config not restored:\n%s", got)
+		}
+		if got := readFile(t, target); got != other {
+			t.Fatalf("symlink target changed:\n%s", got)
+		}
+	})
+	t.Run("symlinked git dir", func(t *testing.T) {
+		ws := fetchBranch(t, newRemote(t))
+		gitDir := filepath.Join(ws.Dir(), ".git")
+		outside := t.TempDir()
+		const other = "[core]\n\tbare = false\n"
+		if err := os.WriteFile(filepath.Join(outside, "config"), []byte(other), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(gitDir, filepath.Join(t.TempDir(), "moved")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, gitDir); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ws.Commit(ctx, botIdent, "fix: x"); err == nil || !strings.Contains(err.Error(), ".git is not a directory") {
+			t.Fatalf("commit err = %v", err)
+		}
+		if got := readFile(t, filepath.Join(outside, "config")); got != other {
+			t.Fatalf("file outside the checkout changed:\n%s", got)
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("outside dir entries = %v, err %v", entries, err)
+		}
+	})
+	t.Run("missing", func(t *testing.T) {
+		ws := fetchBranch(t, newRemote(t))
+		cfg := filepath.Join(ws.Dir(), ".git", "config")
+		orig := readFile(t, cfg)
+		if err := os.Remove(cfg); err != nil {
+			t.Fatal(err)
+		}
+		write(t, ws.Dir(), "a.txt", "x\n")
+		if _, _, err := ws.Commit(ctx, botIdent, "fix: x"); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, cfg); got != orig {
+			t.Fatalf("config not restored:\n%s", got)
+		}
+	})
+	t.Run("unchanged config is not written", func(t *testing.T) {
+		ws := fetchBranch(t, newRemote(t))
+		cfg := filepath.Join(ws.Dir(), ".git", "config")
+		before, err := os.Stat(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ws.restoreConfig(); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.Stat(cfg)
+		if err != nil || !os.SameFile(before, after) {
+			t.Fatalf("config rewritten: %v", err)
+		}
+	})
 }

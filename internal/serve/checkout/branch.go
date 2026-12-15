@@ -6,9 +6,11 @@ package checkout
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,8 +25,8 @@ var gitSafety = []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmon
 
 // FetchBranch fetches like Fetch but checks out the head branch itself,
 // spec.HeadRef being refs/heads/<branch>, so a commit made on it can be
-// pushed. It records the repository config: Commit refuses to go on when
-// the agent that edits the checkout changed it, because a url rewrite there
+// pushed. It records the repository config: Commit, Rebase and push put it
+// back when a tool run by the agent changed it, because a url rewrite there
 // would send the push and its token elsewhere.
 func (w *workspace) FetchBranch(ctx context.Context, spec forge.CloneSpec, headSHA, baseSHA string) error {
 	branch, ok := strings.CutPrefix(spec.HeadRef, "refs/heads/")
@@ -39,20 +41,60 @@ func (w *workspace) FetchBranch(ctx context.Context, spec forge.CloneSpec, headS
 	if _, err := runGit(ctx, w.dir, gitEnv(), "checkout", "-q", "-B", branch, headSHA); err != nil {
 		return fmt.Errorf("git checkout: %w", err)
 	}
-	sum, err := w.gitConfigSum()
+	cfg, err := os.ReadFile(filepath.Join(w.dir, ".git", "config"))
 	if err != nil {
-		return err
+		return fmt.Errorf("read git config: %w", err)
 	}
-	w.branch, w.start, w.configSum = branch, headSHA, sum
+	w.branch, w.start, w.config = branch, headSHA, cfg
 	return nil
 }
 
-func (w *workspace) gitConfigSum() ([sha256.Size]byte, error) {
-	b, err := os.ReadFile(filepath.Join(w.dir, ".git", "config"))
+// restoreConfig puts the recorded repository config back when the file
+// differs or is not a regular file. The rename replaces a symlink instead of
+// writing through it to the file it points at. The agent could also replace
+// .git itself with a symlink, so every access goes through an os.Root of the
+// checkout and a .git that is not a real directory fails the restore.
+func (w *workspace) restoreConfig() error {
+	root, err := os.OpenRoot(w.dir)
 	if err != nil {
-		return [sha256.Size]byte{}, fmt.Errorf("read git config: %w", err)
+		return fmt.Errorf("restore git config: %w", err)
 	}
-	return sha256.Sum256(b), nil
+	defer root.Close()
+	if fi, err := root.Lstat(".git"); err != nil || !fi.IsDir() {
+		return errors.New("restore git config: .git is not a directory")
+	}
+	gitDir, err := root.OpenRoot(".git")
+	if err != nil {
+		return fmt.Errorf("restore git config: %w", err)
+	}
+	defer gitDir.Close()
+	if fi, err := gitDir.Lstat("config"); err == nil && fi.Mode().IsRegular() {
+		if cur, err := gitDir.ReadFile("config"); err == nil && bytes.Equal(cur, w.config) {
+			return nil
+		}
+	}
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return fmt.Errorf("restore git config: %w", err)
+	}
+	tmpName := "config-restore-" + hex.EncodeToString(suffix[:])
+	tmp, err := gitDir.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("restore git config: %w", err)
+	}
+	_, werr := tmp.Write(w.config)
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = gitDir.Rename(tmpName, "config")
+	}
+	if werr != nil {
+		_ = gitDir.Remove(tmpName)
+		return fmt.Errorf("restore git config: %w", werr)
+	}
+	slog.Warn("checkout: restored the repository config changed during the run")
+	return nil
 }
 
 // ChangedFiles returns the files the branch changes since its merge base
@@ -81,9 +123,9 @@ func (w *workspace) ChangedFiles(ctx context.Context, base string) ([]string, er
 }
 
 // Commit stages every change in the checkout and commits it as ident. It
-// returns changed false and no commit when the worktree is clean. It fails
-// when the agent changed the repository config, moved HEAD or left the
-// branch, since the service must push only its own commit.
+// returns changed false and no commit when the worktree is clean. It restores
+// a repository config the agent changed, and fails when the agent moved HEAD
+// or left the branch, since the service must push only its own commit.
 func (w *workspace) Commit(ctx context.Context, ident forge.Identity, message string) (string, bool, error) {
 	if w.branch == "" {
 		return "", false, errors.New("commit: no branch checked out")
@@ -91,12 +133,8 @@ func (w *workspace) Commit(ctx context.Context, ident forge.Identity, message st
 	if ident.Name == "" || ident.Email == "" || strings.ContainsAny(ident.Name+ident.Email, "\r\n<>") {
 		return "", false, fmt.Errorf("commit: invalid identity %q <%s>", ident.Name, ident.Email)
 	}
-	sum, err := w.gitConfigSum()
-	if err != nil {
+	if err := w.restoreConfig(); err != nil {
 		return "", false, err
-	}
-	if sum != w.configSum {
-		return "", false, errors.New("commit: the repository config changed during the run")
 	}
 	env := gitEnv()
 	cur, err := runGit(ctx, w.dir, env, "symbolic-ref", "-q", "HEAD")
@@ -178,6 +216,9 @@ func (w *workspace) push(ctx context.Context, spec forge.CloneSpec, sha, lease s
 	if !shaPattern.MatchString(sha) {
 		return fmt.Errorf("push: %q is not a commit id", sha)
 	}
+	if err := w.restoreConfig(); err != nil {
+		return err
+	}
 	args := append(append([]string{}, gitSafety...), "push", "--no-verify", "--quiet")
 	if lease != "" {
 		args = append(args, "--force-with-lease="+spec.HeadRef+":"+lease)
@@ -206,12 +247,8 @@ func (w *workspace) Rebase(ctx context.Context, ident forge.Identity, spec forge
 	if err != nil {
 		return none, err
 	}
-	sum, err := w.gitConfigSum()
-	if err != nil {
+	if err := w.restoreConfig(); err != nil {
 		return none, err
-	}
-	if sum != w.configSum {
-		return none, errors.New("rebase: the repository config changed during the run")
 	}
 	args := append(append([]string{}, gitSafety...), "fetch", "--no-tags", "--quiet", "--end-of-options", spec.URL, "+"+spec.HeadRef+":"+HeadRef)
 	if _, err := runGit(ctx, w.dir, env, args...); err != nil {
