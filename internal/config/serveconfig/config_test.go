@@ -401,3 +401,28 @@ func TestLoad_Languages(t *testing.T) {
 		t.Fatalf("unknown language: %v", err)
 	}
 }
+
+func TestLoad_AdminListener(t *testing.T) {
+	c, err := Load(env(map[string]string{EnvAdminAddr: "100.88.18.71:3013", EnvAdminToken: "tok"}), files(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AdminAddr != "100.88.18.71:3013" || c.AdminToken != "tok" {
+		t.Fatalf("admin %q %q", c.AdminAddr, c.AdminToken)
+	}
+	c, err = Load(env(map[string]string{EnvAdminToken + "_FILE": "/run/admin"}), files(map[string]string{"/run/admin": "from-file\n"}))
+	if err != nil || c.AdminToken != "from-file" || c.AdminAddr != "" {
+		t.Fatalf("file token %+v %v", c, err)
+	}
+	for name, e := range map[string]map[string]string{
+		"no port":       {EnvAdminAddr: "100.88.18.71"},
+		"same listener": {EnvAdminAddr: DefaultAddr},
+		"bad port":      {EnvAdminAddr: "127.0.0.1:x"},
+	} {
+		if _, err := Load(env(e), files(nil)); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), "tok") {
+			t.Errorf("%s: error quotes a secret", name)
+		}
+	}
+}

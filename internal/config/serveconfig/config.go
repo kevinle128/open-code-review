@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,6 +27,8 @@ import (
 // Environment variable names.
 const (
 	EnvAddr                = "OCR_SERVE_ADDR"
+	EnvAdminAddr           = "OCR_SERVE_ADMIN_ADDR"
+	EnvAdminToken          = "OCR_SERVE_ADMIN_TOKEN"
 	EnvMaxRounds           = "OCR_SERVE_MAX_ROUNDS"
 	EnvWorkers             = "OCR_SERVE_WORKERS"
 	EnvReviewTimeout       = "OCR_SERVE_REVIEW_TIMEOUT"
@@ -137,9 +140,15 @@ type Config struct {
 	// BundleLines replaces the template GROUPING_BUNDLE_LINE_THRESHOLD for
 	// serve reviews: a change set with fewer files than the grouping minimum
 	// and fewer changed lines than this is reviewed as one group.
-	BundleLines   int
-	DataDir       string
-	WorkDir       string
+	BundleLines int
+	DataDir     string
+	WorkDir     string
+	// AdminAddr is the listener of the subscription API; empty turns the API
+	// off. It is never the public listener, which never serves those routes.
+	// AdminToken is the bearer token of the API; without it the routes answer
+	// 503.
+	AdminAddr     string
+	AdminToken    string
 	Ignore        IgnoreRules
 	BotIndicators []string
 	// Mentions are extra names users may tag the bot with to run a command,
@@ -311,6 +320,8 @@ func Load(getenv func(string) string, readFile func(string) ([]byte, error)) (*C
 		GitHubLanguage: l.language(EnvGitHubLanguage, DefaultGitHubLanguage),
 		GitLabLanguage: l.language(EnvGitLabLanguage, DefaultGitLabLanguage),
 	}
+	c.AdminAddr = l.adminAddr(c.Addr)
+	c.AdminToken = l.secret(EnvAdminToken)
 	c.CLI = l.cli(c.DataDir)
 	c.Verify = l.verify()
 	c.Sandbox = l.sandbox()
@@ -589,4 +600,25 @@ func splitList(raw string) []string {
 // RepoDefaults is the per-repository configuration before serve.json applies.
 func (c *Config) RepoDefaults() RepoConfig {
 	return RepoConfig{Enabled: true, MaxRounds: c.MaxRounds, Exclude: slices.Clone(c.Exclude)}
+}
+
+// adminAddr reads the optional admin listener address. It needs a host and a
+// port and must differ from the public address.
+func (l *loader) adminAddr(public string) string {
+	v := strings.TrimSpace(l.getenv(EnvAdminAddr))
+	if v == "" {
+		return ""
+	}
+	if _, port, err := net.SplitHostPort(v); err != nil || port == "" {
+		l.fail("%s must be host:port", EnvAdminAddr)
+		return ""
+	} else if n, perr := strconv.Atoi(port); perr != nil || n < 1 || n > 65535 {
+		l.fail("%s must have a port from 1 to 65535", EnvAdminAddr)
+		return ""
+	}
+	if v == public {
+		l.fail("%s must differ from %s", EnvAdminAddr, EnvAddr)
+		return ""
+	}
+	return v
 }

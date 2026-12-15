@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -93,6 +94,8 @@ type batchRun struct {
 type batchCLI struct {
 	answer func(int) (string, error)
 	gate   int
+	// session, when set, gives the session id the CLI reports for a batch.
+	session func(int) string
 
 	mu      sync.Mutex
 	runs    map[int]batchRun
@@ -140,6 +143,11 @@ func (c *batchCLI) Exec(_ context.Context, inv agentcli.Invocation) (string, err
 	c.mu.Lock()
 	c.active--
 	c.mu.Unlock()
+	if c.session != nil {
+		if inv.OnSession != nil {
+			inv.OnSession(c.session(index))
+		}
+	}
 	return c.answer(index)
 }
 
@@ -369,5 +377,35 @@ func TestFailureClass(t *testing.T) {
 		if got := failureClass(err); got != want {
 			t.Errorf("failureClass(%v) = %s want %s", err, got, want)
 		}
+	}
+}
+
+// TestReviewReportsTheSessionOfEveryBatch checks that each CLI run of a
+// review hands its session id to the request callback, a run without an id
+// included.
+func TestReviewReportsTheSessionOfEveryBatch(t *testing.T) {
+	r, sel := batchRepo(t)
+	cli := &batchCLI{answer: func(int) (string, error) { return answerJSON(), nil },
+		session: func(i int) string {
+			if i == 2 {
+				return ""
+			}
+			return fmt.Sprintf("thread-%d", i)
+		}}
+	rev, _ := newReviewer(t, fakeSelector{sel: sel}, cli)
+	rev.Batching = Batching{Lines: 6}
+	var mu sync.Mutex
+	var ids []string
+	req := review.Request{RepoDir: r.dir, From: r.base, To: r.head, OnSession: func(id string) {
+		mu.Lock()
+		ids = append(ids, id)
+		mu.Unlock()
+	}}
+	if _, err := rev.Review(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"", "thread-1"}) {
+		t.Fatalf("ids %q", ids)
 	}
 }

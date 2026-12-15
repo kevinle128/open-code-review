@@ -55,6 +55,11 @@ type Marker struct {
 	Status string  `json:"status"`
 	Max    int     `json:"max"`
 	Rounds []Round `json:"rounds"`
+	// ChainID names the chain in the events it sends, and ChainStarted is
+	// when it began, in Unix nanoseconds. Both stay empty on a marker that an
+	// older build wrote.
+	ChainID      string `json:"chain_id,omitempty"`
+	ChainStarted int64  `json:"chain_started,omitempty"`
 }
 
 var (

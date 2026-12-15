@@ -551,3 +551,106 @@ func TestServeLocales(t *testing.T) {
 		t.Fatal("an unknown language loaded a locale")
 	}
 }
+
+func TestServeMain_AdminRoutesLiveOnTheAdminListenerOnly(t *testing.T) {
+	writeServeAppConfig(t, `{"language": "Vietnamese"}`)
+	gl := fakeGitLabUser(t, http.StatusOK)
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminAddr := free.Addr().String()
+	_ = free.Close()
+	m := serveTestEnv(t)
+	m[serveconfig.EnvGitLabURL] = gl.URL
+	m[serveconfig.EnvGitLabToken] = "gl-token"
+	m[serveconfig.EnvGitLabWebhookSecret] = "gl-secret"
+	m[serveconfig.EnvAdminAddr] = adminAddr
+	m[serveconfig.EnvAdminToken] = "admin-token"
+	env := envFrom(m)
+	env.logOut = io.Discard
+	addrCh := make(chan string, 1)
+	env.ready = func(addr string) { addrCh <- addr }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- serveMain(ctx, env) }()
+	var addr string
+	select {
+	case addr = <-addrCh:
+	case err := <-done:
+		t.Fatalf("service stopped before listening: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("service did not start")
+	}
+
+	do := func(base, method, path, token, body string) int {
+		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	put := `{"url":"http://127.0.0.1:9/hook","secret":"0123456789abcdef","kinds":["chain.finished"]}`
+	admin := "http://" + adminAddr
+	if c := do(admin, http.MethodGet, "/api/admin/check", "admin-token", ""); c != http.StatusOK {
+		t.Fatalf("admin check %d", c)
+	}
+	if c := do(admin, http.MethodGet, "/api/admin/check", "wrong", ""); c != http.StatusUnauthorized {
+		t.Fatalf("admin check with a wrong token %d", c)
+	}
+	if c := do(admin, http.MethodPut, "/api/subscriptions/plane:x", "admin-token", put); c != http.StatusOK {
+		t.Fatalf("put %d", c)
+	}
+	if c := do(admin, http.MethodGet, "/healthz", "admin-token", ""); c != http.StatusNotFound {
+		t.Fatalf("health on the admin listener %d", c)
+	}
+	for _, base := range []string{"http://" + addr, "http://" + addr + "/ocr"} {
+		for _, path := range []string{"/api/admin/check", "/api/subscriptions/plane:x"} {
+			if c := do(base, http.MethodGet, path, "admin-token", ""); c != http.StatusNotFound {
+				t.Fatalf("public GET %s%s = %d, want 404", base, path, c)
+			}
+		}
+		if c := do(base, http.MethodPut, "/api/subscriptions/plane:x", "admin-token", put); c != http.StatusNotFound && c != http.StatusMethodNotAllowed {
+			t.Fatalf("public PUT %s = %d", base, c)
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serveMain: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("service did not shut down")
+	}
+	if _, err := net.DialTimeout("tcp", adminAddr, time.Second); err == nil {
+		t.Error("admin listener still open after shutdown")
+	}
+}
+
+func TestServeMain_AdminAddressInUse(t *testing.T) {
+	writeServeAppConfig(t, `{"language": "Vietnamese"}`)
+	gl := fakeGitLabUser(t, http.StatusOK)
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	m := serveTestEnv(t)
+	m[serveconfig.EnvGitLabURL] = gl.URL
+	m[serveconfig.EnvGitLabToken] = "gl-token"
+	m[serveconfig.EnvGitLabWebhookSecret] = "gl-secret"
+	m[serveconfig.EnvAdminAddr] = busy.Addr().String()
+	env := envFrom(m)
+	env.logOut = io.Discard
+	env.ready = func(string) { t.Error("the service must not start listening") }
+	if err := serveMain(context.Background(), env); err == nil || !strings.Contains(err.Error(), serveconfig.EnvAdminAddr) {
+		t.Fatalf("error %v", err)
+	}
+}

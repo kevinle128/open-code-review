@@ -95,6 +95,8 @@ func (f *Fixer) Fix(ctx context.Context, req review.FixRequest) (res review.FixR
 		Run:      run,
 		Grace:    f.Grace,
 		Getenv:   f.Getenv,
+
+		OnSession: req.OnSession,
 	}
 	if !req.ReportOnly {
 		inv.Agents = []string{filepath.Join(f.SkillDir, AgentFile)}

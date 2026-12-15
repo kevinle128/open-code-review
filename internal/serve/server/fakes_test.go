@@ -19,6 +19,7 @@ import (
 
 	"github.com/alibaba/open-code-review/internal/config/serveconfig"
 	"github.com/alibaba/open-code-review/internal/model"
+	"github.com/alibaba/open-code-review/internal/serve/events"
 	"github.com/alibaba/open-code-review/internal/serve/forge"
 	"github.com/alibaba/open-code-review/internal/serve/review"
 	"github.com/alibaba/open-code-review/internal/serve/state"
@@ -344,13 +345,25 @@ type fakeReviewer struct {
 	mu   sync.Mutex
 	reqs []review.Request
 	fn   func(context.Context, review.Request) (review.Result, error)
+	// sessions are the harness session ids the runs report, one list per
+	// call; a call past the end reports nothing.
+	sessions [][]string
 }
 
 func (r *fakeReviewer) Review(ctx context.Context, req review.Request) (review.Result, error) {
 	r.mu.Lock()
 	r.reqs = append(r.reqs, req)
 	fn := r.fn
+	var ids []string
+	if n := len(r.reqs) - 1; n < len(r.sessions) {
+		ids = r.sessions[n]
+	}
 	r.mu.Unlock()
+	if req.OnSession != nil {
+		for _, id := range ids {
+			req.OnSession(id)
+		}
+	}
 	if fn == nil {
 		return review.Result{Terminal: review.TerminalComplete}, nil
 	}
@@ -590,17 +603,18 @@ func (b *syncBuffer) has(msg string) bool {
 }
 
 type harness struct {
-	t     *testing.T
-	srv   *Server
-	gh    *fakeForge
-	gl    *fakeForge
-	rev   *fakeReviewer
-	fix   *fakeFixer
-	ws    *fakeWorkspaces
-	logs  *syncBuffer
-	cfg   *serveconfig.Config
-	loc   state.Locale
-	clock time.Time
+	t      *testing.T
+	srv    *Server
+	gh     *fakeForge
+	gl     *fakeForge
+	rev    *fakeReviewer
+	fix    *fakeFixer
+	ws     *fakeWorkspaces
+	logs   *syncBuffer
+	cfg    *serveconfig.Config
+	loc    state.Locale
+	clock  time.Time
+	events *events.Service
 }
 
 func testConfig(t *testing.T) *serveconfig.Config {
@@ -611,6 +625,11 @@ func testConfig(t *testing.T) *serveconfig.Config {
 }
 
 func newHarness(t *testing.T, tweak ...func(*serveconfig.Config)) *harness {
+	t.Helper()
+	return buildHarness(t, false, tweak...)
+}
+
+func buildHarness(t *testing.T, withEvents bool, tweak ...func(*serveconfig.Config)) *harness {
 	t.Helper()
 	cfg := testConfig(t)
 	for _, fn := range tweak {
@@ -625,10 +644,18 @@ func newHarness(t *testing.T, tweak ...func(*serveconfig.Config)) *harness {
 		rev: &fakeReviewer{}, fix: &fakeFixer{}, ws: &fakeWorkspaces{}, logs: &syncBuffer{}, cfg: cfg, loc: loc,
 		clock: time.Unix(1_800_000_000, 0),
 	}
+	if withEvents {
+		evs, err := events.New(t.TempDir(), events.Options{Now: func() time.Time { return h.clock }, Logger: NewLogger(h.logs)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(evs.Close)
+		h.events = evs
+	}
 	srv, err := New(Deps{
 		Config: cfg, Forges: map[forge.Platform]forge.Forge{forge.GitHub: h.gh, forge.GitLab: h.gl},
 		Reviewer: h.rev, Fixer: h.fix, Workspaces: h.ws, Locales: testLocales(loc), Languages: testLanguages, Logger: NewLogger(h.logs),
-		Now: func() time.Time { return h.clock }, Version: "test",
+		Now: func() time.Time { return h.clock }, Version: "test", Events: h.events,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -698,13 +725,24 @@ type fakeFixer struct {
 	mu   sync.Mutex
 	reqs []review.FixRequest
 	fn   func(context.Context, review.FixRequest) (review.FixResult, error)
+	// sessions are the harness session ids the runs report, one list per call.
+	sessions [][]string
 }
 
 func (x *fakeFixer) Fix(ctx context.Context, req review.FixRequest) (review.FixResult, error) {
 	x.mu.Lock()
 	x.reqs = append(x.reqs, req)
 	fn := x.fn
+	var ids []string
+	if n := len(x.reqs) - 1; n < len(x.sessions) {
+		ids = x.sessions[n]
+	}
 	x.mu.Unlock()
+	if req.OnSession != nil {
+		for _, id := range ids {
+			req.OnSession(id)
+		}
+	}
 	if fn != nil {
 		return fn(ctx, req)
 	}

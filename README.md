@@ -196,6 +196,10 @@ Full documentation lives at **[open-codereview.ai/docs](https://open-codereview.
 - [Telemetry](https://open-codereview.ai/docs/telemetry) — OpenTelemetry integration for observability
 - [FAQ](https://open-codereview.ai/docs/faq) — common questions and troubleshooting
 
+## Events
+
+`ocr serve` can send a signed event at each review and fix step of a pull request and keep a history of these steps. See [OCR events](docs/ocr-events.md) for the subscription API, the event contract and the session table.
+
 ## Contributing
 
 This project exists thanks to all the people who contribute. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, coding guidelines, and how to submit pull requests.

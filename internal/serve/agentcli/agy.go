@@ -140,7 +140,11 @@ func (a Agy) Exec(ctx context.Context, inv Invocation) (string, error) {
 		}
 		return "", err
 	}
-	return agyResult(p.Stdout)
+	text, id, err := agyOutput(p.Stdout)
+	if err == nil {
+		inv.noteSession(id)
+	}
+	return text, err
 }
 
 // agyPreface tells agy where the checkout is: the service prompt calls it
@@ -156,40 +160,48 @@ type agyError struct {
 
 func (e *agyError) Error() string { return e.msg }
 
-// agyResult reads the result object of `agy -p --output-format json`: the
-// structured_output object when the run had a JSON schema, otherwise the
-// response text.
+// agyResult reads the answer text of `agy -p --output-format json`.
 func agyResult(path string) (string, error) {
+	text, _, err := agyOutput(path)
+	return text, err
+}
+
+// agyOutput reads the result object of `agy -p --output-format json`: the
+// structured_output object when the run had a JSON schema, otherwise the
+// response text, and the conversation id of the run, which is empty when
+// the result has none.
+func agyOutput(path string) (text, conversationID string, err error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("read agy output: %w", err)
+		return "", "", fmt.Errorf("read agy output: %w", err)
 	}
 	var res struct {
 		Status           string          `json:"status"`
 		Response         string          `json:"response"`
 		Error            json.RawMessage `json:"error"`
 		StructuredOutput json.RawMessage `json:"structured_output"`
+		ConversationID   string          `json:"conversation_id"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(b), &res); err != nil {
-		return "", fmt.Errorf("agy output is not a JSON result: %w", err)
+		return "", "", fmt.Errorf("agy output is not a JSON result: %w", err)
 	}
 	detail := rawText(res.Error)
 	if !strings.EqualFold(res.Status, "SUCCESS") {
 		if detail == "" {
 			detail = res.Response
 		}
-		return "", &agyError{msg: fmt.Sprintf("agy run ended with status %q: %s", res.Status, truncate(detail, stderrTail))}
+		return "", "", &agyError{msg: fmt.Sprintf("agy run ended with status %q: %s", res.Status, truncate(detail, stderrTail))}
 	}
 	if detail != "" {
-		return "", &agyError{msg: "agy reported an error: " + truncate(detail, stderrTail)}
+		return "", "", &agyError{msg: "agy reported an error: " + truncate(detail, stderrTail)}
 	}
 	if out := rawText(res.StructuredOutput); out != "" {
-		return out, nil
+		return out, res.ConversationID, nil
 	}
 	if strings.TrimSpace(res.Response) == "" {
-		return "", errors.New("agy returned an empty response")
+		return "", "", errors.New("agy returned an empty response")
 	}
-	return res.Response, nil
+	return res.Response, res.ConversationID, nil
 }
 
 // rawText returns a JSON string value unquoted and any other non-null

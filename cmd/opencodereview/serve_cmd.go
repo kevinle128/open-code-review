@@ -17,6 +17,7 @@ import (
 
 	"github.com/alibaba/open-code-review/internal/config/serveconfig"
 	"github.com/alibaba/open-code-review/internal/serve/checkout"
+	"github.com/alibaba/open-code-review/internal/serve/events"
 	"github.com/alibaba/open-code-review/internal/serve/forge"
 	"github.com/alibaba/open-code-review/internal/serve/github"
 	"github.com/alibaba/open-code-review/internal/serve/gitlab"
@@ -151,9 +152,17 @@ func serveMain(ctx context.Context, env serveEnv) error {
 	if err != nil {
 		return err
 	}
+	evs, err := events.New(cfg.DataDir, events.Options{Logger: log})
+	if err != nil {
+		return fmt.Errorf("events: %w", err)
+	}
+	// Close is safe to call twice; this one covers an early return. The
+	// normal path closes it after the server has drained, so a round that
+	// ends during the drain still stores its events.
+	defer evs.Close()
 	srv, err := server.New(server.Deps{
 		Config: cfg, Forges: forges, Reviewer: reviewer, Fixer: fixer, Workspaces: workspaces,
-		Locales: locales, Languages: languages, Logger: log, Version: Version,
+		Locales: locales, Languages: languages, Logger: log, Version: Version, Events: evs,
 	})
 	if err != nil {
 		return err
@@ -162,6 +171,13 @@ func serveMain(ctx context.Context, env serveEnv) error {
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Addr, err)
+	}
+	var adminLn net.Listener
+	if cfg.AdminAddr != "" {
+		if adminLn, err = net.Listen("tcp", cfg.AdminAddr); err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("listen on %s: %w", serveconfig.EnvAdminAddr, err)
+		}
 	}
 	httpSrv := &http.Server{
 		Handler:           serveRoutes(srv.Handler()),
@@ -173,10 +189,29 @@ func serveMain(ctx context.Context, env serveEnv) error {
 	}
 	if err := srv.Start(ctx); err != nil {
 		_ = ln.Close()
+		if adminLn != nil {
+			_ = adminLn.Close()
+		}
 		return err
 	}
+	evs.Start()
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpSrv.Serve(ln) }()
+	var adminSrv *http.Server
+	if adminLn != nil {
+		// A listener of its own: the public one, which a proxy exposes to the
+		// internet, never serves the subscription routes.
+		adminSrv = &http.Server{
+			Handler:           evs.AdminHandler(cfg.AdminToken),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		}
+		go func() { serveErr <- adminSrv.Serve(adminLn) }()
+		log.Info("admin listening", "addr", adminLn.Addr().String(), "token_set", cfg.AdminToken != "")
+	}
 	log.Info("listening", "addr", ln.Addr().String(), "version", Version, "platforms", platformNames(forges),
 		"engine", engineName(cfg), "fix_cli", fixCLIName(cfg), "sandbox", sandboxName(cfg))
 	if env.ready != nil {
@@ -198,9 +233,15 @@ func serveMain(ctx context.Context, env serveEnv) error {
 	if err := httpSrv.Shutdown(drainCtx); err != nil {
 		log.Error("http shutdown", "error", err.Error())
 	}
+	if adminSrv != nil {
+		if err := adminSrv.Shutdown(drainCtx); err != nil {
+			log.Error("admin http shutdown", "error", err.Error())
+		}
+	}
 	if err := srv.Shutdown(drainCtx); err != nil {
 		log.Error("review drain cut short; unfinished rounds run again after the restart", "error", err.Error())
 	}
+	evs.Close()
 	log.Info("stopped")
 	return runErr
 }
