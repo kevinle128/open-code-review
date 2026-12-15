@@ -6,6 +6,8 @@ package checkout
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -49,15 +51,34 @@ func (w *workspace) FetchBranch(ctx context.Context, spec forge.CloneSpec, headS
 
 // restoreConfig puts the recorded repository config back when the file
 // differs or is not a regular file. The rename replaces a symlink instead of
-// writing through it to the file it points at.
+// writing through it to the file it points at. The agent could also replace
+// .git itself with a symlink, so every access goes through an os.Root of the
+// checkout and a .git that is not a real directory fails the restore.
 func (w *workspace) restoreConfig() error {
-	path := filepath.Join(w.dir, ".git", "config")
-	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
-		if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, w.config) {
+	root, err := os.OpenRoot(w.dir)
+	if err != nil {
+		return fmt.Errorf("restore git config: %w", err)
+	}
+	defer root.Close()
+	if fi, err := root.Lstat(".git"); err != nil || !fi.IsDir() {
+		return errors.New("restore git config: .git is not a directory")
+	}
+	gitDir, err := root.OpenRoot(".git")
+	if err != nil {
+		return fmt.Errorf("restore git config: %w", err)
+	}
+	defer gitDir.Close()
+	if fi, err := gitDir.Lstat("config"); err == nil && fi.Mode().IsRegular() {
+		if cur, err := gitDir.ReadFile("config"); err == nil && bytes.Equal(cur, w.config) {
 			return nil
 		}
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "config-restore-*")
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return fmt.Errorf("restore git config: %w", err)
+	}
+	tmpName := "config-restore-" + hex.EncodeToString(suffix[:])
+	tmp, err := gitDir.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("restore git config: %w", err)
 	}
@@ -66,10 +87,10 @@ func (w *workspace) restoreConfig() error {
 		werr = cerr
 	}
 	if werr == nil {
-		werr = os.Rename(tmp.Name(), path)
+		werr = gitDir.Rename(tmpName, "config")
 	}
 	if werr != nil {
-		_ = os.Remove(tmp.Name())
+		_ = gitDir.Remove(tmpName)
 		return fmt.Errorf("restore git config: %w", werr)
 	}
 	slog.Warn("checkout: restored the repository config changed during the run")

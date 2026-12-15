@@ -484,6 +484,31 @@ func TestCommitRestoresChangedConfig(t *testing.T) {
 			t.Fatalf("symlink target changed:\n%s", got)
 		}
 	})
+	t.Run("symlinked git dir", func(t *testing.T) {
+		ws := fetchBranch(t, newRemote(t))
+		gitDir := filepath.Join(ws.Dir(), ".git")
+		outside := t.TempDir()
+		const other = "[core]\n\tbare = false\n"
+		if err := os.WriteFile(filepath.Join(outside, "config"), []byte(other), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(gitDir, filepath.Join(t.TempDir(), "moved")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, gitDir); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := ws.Commit(ctx, botIdent, "fix: x"); err == nil || !strings.Contains(err.Error(), ".git is not a directory") {
+			t.Fatalf("commit err = %v", err)
+		}
+		if got := readFile(t, filepath.Join(outside, "config")); got != other {
+			t.Fatalf("file outside the checkout changed:\n%s", got)
+		}
+		entries, err := os.ReadDir(outside)
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("outside dir entries = %v, err %v", entries, err)
+		}
+	})
 	t.Run("missing", func(t *testing.T) {
 		ws := fetchBranch(t, newRemote(t))
 		cfg := filepath.Join(ws.Dir(), ".git", "config")
