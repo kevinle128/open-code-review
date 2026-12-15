@@ -40,6 +40,16 @@ type Invocation struct {
 	Run      *RunDir
 	Grace    time.Duration
 	Getenv   func(string) string
+	// OnSession, when set, gets the session id the CLI gave the run, once
+	// after a run that returned an answer. The id is empty when the output
+	// has none. It can be called from several goroutines.
+	OnSession func(id string)
+}
+
+func (inv Invocation) noteSession(id string) {
+	if inv.OnSession != nil {
+		inv.OnSession(id)
+	}
 }
 
 // CLI is one coding-agent CLI. Exec runs the prompt and returns
@@ -158,16 +168,28 @@ func (c Codex) Exec(ctx context.Context, inv Invocation) (string, error) {
 		// codex --json reports why it failed on stdout, not on stderr.
 		var exitErr *ExitError
 		if errors.As(err, &exitErr) && exitErr.Stderr == "" {
-			if _, failure, _ := codexStream(p.Stdout); failure != "" {
+			if _, failure, _, _ := codexStream(p.Stdout); failure != "" {
 				exitErr.Stderr = truncate(failure, stderrTail)
 			}
 		}
 		return "", err
 	}
 	if b, err := os.ReadFile(last); err == nil && strings.TrimSpace(string(b)) != "" {
+		inv.noteSession(codexThreadID(p.Stdout))
 		return string(b), nil
 	}
-	return codexStreamMessage(p.Stdout)
+	msg, err := codexStreamMessage(p.Stdout)
+	if err == nil {
+		inv.noteSession(codexThreadID(p.Stdout))
+	}
+	return msg, err
+}
+
+// codexThreadID is the thread id of the thread.started event of a
+// `codex exec --json` stream, or empty when the stream has none.
+func codexThreadID(path string) string {
+	_, _, thread, _ := codexStream(path)
+	return thread
 }
 
 // copyConfig writes the codex config into home. The file may hold a bearer
@@ -206,7 +228,7 @@ func syncAuthBack(link, host string) {
 // stream. Two event shapes are read: the item events of current releases
 // and the msg events of older ones.
 func codexStreamMessage(path string) (string, error) {
-	msg, failure, err := codexStream(path)
+	msg, failure, _, err := codexStream(path)
 	if err != nil {
 		return "", err
 	}
@@ -219,12 +241,12 @@ func codexStreamMessage(path string) (string, error) {
 	return "", errors.New("codex returned no agent message")
 }
 
-// codexStream returns the last agent message and the last failure message
-// of a `codex exec --json` stream.
-func codexStream(path string) (msg, failure string, err error) {
+// codexStream returns the last agent message, the last failure message and
+// the thread id of a `codex exec --json` stream.
+func codexStream(path string) (msg, failure, thread string, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", "", fmt.Errorf("read codex output: %w", err)
+		return "", "", "", fmt.Errorf("read codex output: %w", err)
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
@@ -240,8 +262,9 @@ func codexStream(path string) (msg, failure string, err error) {
 				Type    string `json:"type"`
 				Message string `json:"message"`
 			} `json:"msg"`
-			Message string `json:"message"`
-			Error   struct {
+			Message  string `json:"message"`
+			ThreadID string `json:"thread_id"`
+			Error    struct {
 				Message string `json:"message"`
 			} `json:"error"`
 		}
@@ -249,6 +272,8 @@ func codexStream(path string) (msg, failure string, err error) {
 			continue
 		}
 		switch {
+		case ev.Type == "thread.started":
+			thread = ev.ThreadID
 		case ev.Type == "item.completed" && ev.Item.Type == "agent_message":
 			msg = ev.Item.Text
 		case ev.Msg.Type == "agent_message":
@@ -260,9 +285,9 @@ func codexStream(path string) (msg, failure string, err error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return "", "", fmt.Errorf("read codex output: %w", err)
+		return "", "", "", fmt.Errorf("read codex output: %w", err)
 	}
-	return msg, failure, nil
+	return msg, failure, thread, nil
 }
 
 // Claude runs `claude -p` with only the read tools, or for an Edit run the
@@ -352,7 +377,11 @@ func (c Claude) Exec(ctx context.Context, inv Invocation) (string, error) {
 		}
 		return "", err
 	}
-	return claudeResult(p.Stdout)
+	text, id, err := claudeOutput(p.Stdout)
+	if err == nil {
+		inv.noteSession(id)
+	}
+	return text, err
 }
 
 const (
@@ -454,33 +483,42 @@ type claudeError struct {
 
 func (e *claudeError) Error() string { return e.msg }
 
-// claudeResult reads the result object of `claude -p --output-format json`.
+// claudeResult reads the answer text of `claude -p --output-format json`.
 func claudeResult(path string) (string, error) {
+	text, _, err := claudeOutput(path)
+	return text, err
+}
+
+// claudeOutput reads the result object of `claude -p --output-format json`:
+// the answer text and the session id of the run, which is empty when the
+// result has none.
+func claudeOutput(path string) (text, sessionID string, err error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("read claude output: %w", err)
+		return "", "", fmt.Errorf("read claude output: %w", err)
 	}
 	var res struct {
-		Type    string `json:"type"`
-		Subtype string `json:"subtype"`
-		IsError bool   `json:"is_error"`
-		Result  string `json:"result"`
-		Status  int    `json:"api_error_status"`
+		Type      string `json:"type"`
+		Subtype   string `json:"subtype"`
+		IsError   bool   `json:"is_error"`
+		Result    string `json:"result"`
+		Status    int    `json:"api_error_status"`
+		SessionID string `json:"session_id"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(b), &res); err != nil {
-		return "", fmt.Errorf("claude output is not a JSON result: %w", err)
+		return "", "", fmt.Errorf("claude output is not a JSON result: %w", err)
 	}
 	if res.IsError {
 		kind := res.Subtype
 		if res.Status != 0 {
 			kind = fmt.Sprintf("%s, API status %d", kind, res.Status)
 		}
-		return "", &claudeError{msg: fmt.Sprintf("claude reported an error (%s): %s", kind, truncate(res.Result, stderrTail))}
+		return "", "", &claudeError{msg: fmt.Sprintf("claude reported an error (%s): %s", kind, truncate(res.Result, stderrTail))}
 	}
 	if strings.TrimSpace(res.Result) == "" {
-		return "", errors.New("claude returned an empty result")
+		return "", "", errors.New("claude returned an empty result")
 	}
-	return res.Result, nil
+	return res.Result, res.SessionID, nil
 }
 
 // ExtractJSON returns the JSON object in an agent message. Agents wrap it in

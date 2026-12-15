@@ -26,6 +26,8 @@ type fixCLI struct {
 	inv      agentcli.Invocation
 	prJSON   string
 	findings string
+	// session is the id the CLI reports for the run.
+	session string
 }
 
 func (*fixCLI) Name() string { return "fake" }
@@ -36,6 +38,9 @@ func (c *fixCLI) Exec(_ context.Context, inv agentcli.Invocation) (string, error
 	c.prJSON = string(b)
 	b, _ = os.ReadFile(filepath.Join(inv.Run.Input, FindingsFile))
 	c.findings = string(b)
+	if inv.OnSession != nil {
+		inv.OnSession(c.session)
+	}
 	return c.msg, c.err
 }
 
@@ -372,5 +377,19 @@ func TestFixPromptFollowsRepositoryInstructions(t *testing.T) {
 		!strings.Contains(report, "- Do not run `git commit`, `git push`, `gh`, `glab`, `curl` or any other network command.") ||
 		!strings.Contains(report, "Run no tests") {
 		t.Fatalf("report-only prompt\n%s", report)
+	}
+}
+
+func TestFixReportsTheSessionOfTheRun(t *testing.T) {
+	cli := &fixCLI{msg: "```json\n" + fixAnswerJSON + "\n```", session: "claude-session-7"}
+	fx, _ := newFixer(t, cli)
+	req := fixRequest()
+	var ids []string
+	req.OnSession = func(id string) { ids = append(ids, id) }
+	if _, err := fx.Fix(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "claude-session-7" {
+		t.Fatalf("ids %q", ids)
 	}
 }

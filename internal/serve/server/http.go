@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/alibaba/open-code-review/internal/config/serveconfig"
+	"github.com/alibaba/open-code-review/internal/serve/events"
 	"github.com/alibaba/open-code-review/internal/serve/forge"
 	"github.com/alibaba/open-code-review/internal/serve/review"
 	"github.com/alibaba/open-code-review/internal/serve/state"
@@ -42,6 +43,9 @@ type Deps struct {
 	Logger     *slog.Logger
 	Now        func() time.Time
 	Version    string
+	// Events, when set, sends the review events and records the sessions of
+	// the steps. The caller closes it after Shutdown returns.
+	Events *events.Service
 }
 
 // Server is the webhook service.
@@ -56,6 +60,7 @@ type Server struct {
 	log        *slog.Logger
 	now        func() time.Time
 	version    string
+	events     *events.Service
 
 	seen    *dedupe
 	queue   *queue
@@ -120,7 +125,7 @@ func New(d Deps) (*Server, error) {
 	}
 	s := &Server{
 		cfg: d.Config, forges: forges, reviewer: d.Reviewer, fixer: d.Fixer, workspaces: d.Workspaces,
-		locales: d.Locales, languages: d.Languages, log: d.Logger, now: d.Now, version: d.Version,
+		locales: d.Locales, languages: d.Languages, log: d.Logger, now: d.Now, version: d.Version, events: d.Events,
 		seen:    newDedupe(d.Now, dedupeTTL, dedupeMaxKeys),
 		workers: make(chan struct{}, d.Config.Workers),
 		chains:  map[string]*chainCtl{},

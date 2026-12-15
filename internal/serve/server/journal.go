@@ -50,6 +50,10 @@ type journalEntry struct {
 	// writes a queued round twice (the round that finishes records the next
 	// one, then that round records itself); that second write is not a crash.
 	Proc string `json:"proc,omitempty"`
+	// ChainID and ChainStartedUnixNano identify the chain of the round, so a
+	// round that runs again after a restart sends the same event ids.
+	ChainID              string `json:"chain_id,omitempty"`
+	ChainStartedUnixNano int64  `json:"chain_started_unix_nano,omitempty"`
 }
 
 func (e journalEntry) ref() forge.PRRef {
@@ -59,7 +63,15 @@ func (e journalEntry) ref() forge.PRRef {
 
 func (e journalEntry) roundJob() roundJob {
 	return roundJob{n: e.Round, scope: e.Scope, commit: e.Commit, fixCommit: e.FixCommit, effort: e.Effort,
-		started: unixNanoTime(e.StartedUnixNano), fixStarted: unixNanoTime(e.FixStartedUnixNano), cuts: e.Cuts}
+		started: unixNanoTime(e.StartedUnixNano), fixStarted: unixNanoTime(e.FixStartedUnixNano), cuts: e.Cuts,
+		chainID: e.ChainID, chainStarted: unixNanoTime(e.ChainStartedUnixNano)}
+}
+
+func unixNano(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixNano()
 }
 
 func unixNanoTime(n int64) time.Time {
@@ -124,7 +136,8 @@ func (j *journal) put(ref forge.PRRef, rj roundJob, version string) (string, jou
 	e := journalEntry{Platform: ref.Platform, Repo: ref.Repo, ProjectID: ref.ProjectID,
 		InstallationID: ref.InstallationID, Number: ref.Number, Round: rj.n, Scope: rj.scope,
 		Commit: rj.commit, FixCommit: rj.fixCommit, Effort: rj.effort, Token: token,
-		Version: version, Running: true, Proc: j.proc}
+		Version: version, Running: true, Proc: j.proc,
+		ChainID: rj.chainID, ChainStartedUnixNano: unixNano(rj.chainStarted)}
 	if same {
 		e.StartedUnixNano = prev.StartedUnixNano
 		e.FixStartedUnixNano = prev.FixStartedUnixNano

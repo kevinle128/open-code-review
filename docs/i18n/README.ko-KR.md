@@ -196,6 +196,10 @@ ocr delegate rule src/main.go src/handler.go
 - [텔레메트리](https://open-codereview.ai/docs/telemetry) — 관측성을 위한 OpenTelemetry 통합
 - [FAQ](https://open-codereview.ai/docs/faq) — 자주 묻는 질문과 문제 해결
 
+## Events
+
+`ocr serve` can send a signed event at each review and fix step of a pull request and keep a history of these steps. See [OCR events](../ocr-events.md) for the subscription API, the event contract and the session table.
+
 ## Contributing
 
 이 프로젝트는 기여해 주신 모든 분들 덕분에 존재합니다. 개발 환경 설정, coding guideline, pull request 제출 방법은 [CONTRIBUTING.ko-KR.md](CONTRIBUTING.ko-KR.md)를 참고하세요.

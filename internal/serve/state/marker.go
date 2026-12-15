@@ -45,6 +45,8 @@ type Round struct {
 	Real  int    `json:"real"`
 	Fixed int    `json:"fixed"`
 	Fix   string `json:"fix"`
+	// Partial is set when some files of the round could not be reviewed.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // Marker is the chain state kept inside the sticky summary. Max is the
@@ -55,6 +57,11 @@ type Marker struct {
 	Status string  `json:"status"`
 	Max    int     `json:"max"`
 	Rounds []Round `json:"rounds"`
+	// ChainID names the chain in the events it sends, and ChainStarted is
+	// when it began, in Unix nanoseconds. Both stay empty on a marker that an
+	// older build wrote.
+	ChainID      string `json:"chain_id,omitempty"`
+	ChainStarted int64  `json:"chain_started,omitempty"`
 }
 
 var (

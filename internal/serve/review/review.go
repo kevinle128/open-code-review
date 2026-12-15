@@ -50,6 +50,10 @@ type Request struct {
 	FixCommit   bool
 	Language    string
 	Checkpoint  string
+	// OnSession, when set, gets the harness session id of each CLI run of the
+	// review, one call per run. The id is empty when the CLI gave none. It
+	// can be called from several goroutines.
+	OnSession func(id string)
 }
 
 // Terminal states of a review run.
@@ -180,6 +184,8 @@ type FixRequest struct {
 	Findings   []Finding
 	ReportOnly bool
 	Language   string
+	// OnSession is the same callback as Request.OnSession, for the fix run.
+	OnSession func(id string)
 }
 
 // Fixed is a finding the fix run judged real and fixed. Title is one short

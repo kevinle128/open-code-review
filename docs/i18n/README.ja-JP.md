@@ -196,6 +196,10 @@ ocr delegate rule src/main.go src/handler.go
 - [テレメトリー](https://open-codereview.ai/docs/telemetry) — 可観測性のためのOpenTelemetry統合
 - [FAQ](https://open-codereview.ai/docs/faq) — よくある質問とトラブルシューティング
 
+## イベント
+
+`ocr serve` は、プルリクエストの各レビューと修正のステップで署名付きイベントを送信し、これらのステップの履歴を保存できます。購読 API、イベント仕様、セッションテーブルは [OCR events](../ocr-events.md) を参照してください。
+
 ## コントリビューション
 
 このプロジェクトは、貢献してくださるすべての方々のおかげで成り立っています。開発環境のセットアップ、コーディングガイドライン、プルリクエストの提出方法については[CONTRIBUTING.ja-JP.md](CONTRIBUTING.ja-JP.md)を参照してください。

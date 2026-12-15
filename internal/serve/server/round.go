@@ -33,6 +33,10 @@ type roundJob struct {
 	started    time.Time
 	fixStarted time.Time
 	cuts       int
+	// chainID and chainStarted identify the chain for the events. They stay
+	// empty for the first round of a new chain; round creates them.
+	chainID      string
+	chainStarted time.Time
 }
 
 // chainCtl tracks the chain of one PR: gen counts the chains started, and
@@ -140,6 +144,9 @@ func (s *Server) resumeRound(ref forge.PRRef, rj roundJob, pr forge.PR, m *state
 	if last.Fix == "" || last.Fix != pr.HeadSHA {
 		return rj
 	}
+	// The failed round already sent its events, chain.finished included, so
+	// the round that continues it starts a new chain id: the same ids would
+	// read as repeats to a receiver.
 	rj.n, rj.scope, rj.commit, rj.fixCommit = last.N+1, state.ScopeCommit, last.Fix, true
 	c := s.chain(ref)
 	s.chainMu.Lock()
@@ -422,9 +429,7 @@ func (s *Server) round(f forge.Forge, ref forge.PRRef, rj roundJob, j job, log *
 	// rerun is whether the queue runs this same round again. An automatic
 	// job that hit a moved head starts over through evaluate instead, so
 	// its round has ended like any other.
-	rerun := func() bool {
-		return errors.Is(err, errHeadMoved) && j.reruns < maxReruns && (j.cmd != nil || j.round != nil || j.ci != nil)
-	}
+	rerun := func() bool { return reruns(err, j) }
 	defer func() {
 		if !rerun() {
 			s.roundEnded(ref, rj.gen)
@@ -433,6 +438,9 @@ func (s *Server) round(f forge.Forge, ref forge.PRRef, rj roundJob, j job, log *
 	if !s.current(ref, rj.gen) {
 		log.Info("round skipped: a newer review replaced its chain")
 		return nil
+	}
+	if rj.chainID == "" {
+		rj.chainID, rj.chainStarted = newChainID(), s.now()
 	}
 	token, kept := s.record(ref, rj, log)
 	rj.started = unixNanoTime(kept.StartedUnixNano)
@@ -453,6 +461,12 @@ func (s *Server) round(f forge.Forge, ref forge.PRRef, rj roundJob, j job, log *
 		s.clearCheckpoints(ref, log)
 	}
 	return err
+}
+
+// reruns is whether the queue runs the round of j again after it ended
+// with err.
+func reruns(err error, j job) bool {
+	return errors.Is(err, errHeadMoved) && j.reruns < maxReruns && (j.cmd != nil || j.round != nil || j.ci != nil)
 }
 
 // record writes rj to the journal, so a restart or a crash before the round
@@ -500,6 +514,12 @@ func (s *Server) runRound(f forge.Forge, ref forge.PRRef, rj roundJob, j job, to
 	defer s.end(ref, rj.gen)
 	r := &roundRun{s: s, f: f, ref: ref, rj: rj, j: j, log: log, token: token}
 	err := r.run(ctx)
+	// A round that ends quietly, as for a closed PR, still closes the steps
+	// that the previous process left running. A round that runs again or
+	// resumes after the restart takes them over instead.
+	if !errors.Is(err, errShutdown) && !reruns(err, j) {
+		r.closeOpenSteps(err)
+	}
 	return r.partial, err
 }
 
@@ -537,7 +557,7 @@ func (s *Server) failQueued(f forge.Forge, ref forge.PRRef, rj roundJob, j job, 
 		return nil
 	}
 	r := &roundRun{s: s, f: f, ref: ref, rj: rj, j: j, log: log, token: token,
-		marker: state.Marker{Max: s.cfg.MaxRounds}}
+		marker: state.Marker{Max: s.cfg.MaxRounds, ChainID: rj.chainID, ChainStarted: unixNano(rj.chainStarted)}}
 	ctx, cancel := s.sideContext()
 	defer cancel()
 	pr, m, _, err := s.readChain(ctx, f, ref, log)
@@ -594,6 +614,22 @@ type roundRun struct {
 	// budgetCtx is the context of that stage budget. A deadline from a
 	// single forge or HTTP call while it is still live is not the budget.
 	budgetCtx context.Context
+	// reviewStep and fixStep track the steps that send events and keep a
+	// session row.
+	reviewStep, fixStep stepRun
+}
+
+// loadMarker starts the marker of this round from the stored one: the limit
+// and, after round 1, the rounds so far. The chain id comes from the round.
+func (r *roundRun) loadMarker(m *state.Marker) {
+	r.marker = state.Marker{Status: state.ChainRunning, Max: r.s.cfg.MaxRounds,
+		ChainID: r.rj.chainID, ChainStarted: unixNano(r.rj.chainStarted)}
+	if m != nil {
+		r.marker.Max = m.Max
+		if r.rj.n > 1 {
+			r.marker.Rounds = m.Rounds
+		}
+	}
 }
 
 // loc is the text of the PR's platform.
@@ -641,13 +677,7 @@ func (r *roundRun) run(round context.Context) error {
 		return r.fail("read", err)
 	}
 	r.pr = withCIPipeline(pr, r.j.ci)
-	r.marker = state.Marker{Status: state.ChainRunning, Max: s.cfg.MaxRounds}
-	if m != nil {
-		r.marker.Max = m.Max
-		if rj.n > 1 {
-			r.marker.Rounds = m.Rounds
-		}
-	}
+	r.loadMarker(m)
 	if pr.State != forge.StateOpen {
 		r.log.Info("round skipped: pr not open")
 		s.commandFailed(f, r.ref, r.j.cmd, "pr not open", r.log)
@@ -695,7 +725,7 @@ func (r *roundRun) run(round context.Context) error {
 
 	req := review.Request{RepoDir: ws.Dir(), From: pr.BaseSHA, To: pr.HeadSHA,
 		Background: repo.Background, Effort: repo.Effort, Excludes: repo.Exclude, ProjectRule: rule, PR: pr,
-		Language: s.languages[r.ref.Platform]}
+		Language: s.languages[r.ref.Platform], OnSession: r.sessionCallback(stepReview)}
 	if rj.scope == state.ScopeCommit {
 		req.From, req.To, req.Commit, req.FixCommit = "", "", cmpOr(rj.commit, pr.HeadSHA), rj.fixCommit
 	}
@@ -703,6 +733,7 @@ func (r *roundRun) run(round context.Context) error {
 		req.Effort = rj.effort
 	}
 	req.Checkpoint = s.roundCheckpoints(r.ref, rj.n)
+	r.beginStep(stepReview)
 	res, err := r.review(ctx, req)
 	if len(res.Warnings) > 0 {
 		warnings := make([]string, len(res.Warnings))
@@ -727,7 +758,11 @@ func (r *roundRun) run(round context.Context) error {
 	if rj.scope == state.ScopeCommit {
 		out.From, out.To, out.FixReview = "", req.Commit, rj.fixCommit
 	}
-	if findings := roundFindings(res.Findings); len(findings) > 0 {
+	findings := roundFindings(res.Findings)
+	if report == "" {
+		r.finishReview(len(findings), false)
+	}
+	if len(findings) > 0 {
 		out.Findings = findings
 		fixLeft, err := r.beginFixBudget()
 		if err != nil {
@@ -740,7 +775,11 @@ func (r *roundRun) run(round context.Context) error {
 		if err := r.fix(fctx, ws, findings, report, &out); err != nil {
 			return r.fail("fix", err)
 		}
+		r.finishFix(out)
 		ctx = fctx
+	}
+	if report != "" {
+		r.finishReview(len(out.Reported), true)
 	}
 	return r.finish(ctx, out)
 }
@@ -804,8 +843,11 @@ func (r *roundRun) fix(ctx context.Context, ws review.Workspace, findings []revi
 		}
 		return nil
 	}
+	if report == "" {
+		r.beginStep(stepFix)
+	}
 	req := review.FixRequest{RepoDir: ws.Dir(), PR: r.pr, Base: out.From, Head: out.To, Findings: findings, ReportOnly: report != "",
-		Language: s.languages[r.ref.Platform]}
+		Language: s.languages[r.ref.Platform], OnSession: r.sessionCallback(stepFix)}
 	if report == "" {
 		files, err := ws.ChangedFiles(ctx, r.pr.BaseSHA)
 		if err != nil {
@@ -943,6 +985,9 @@ func unfixed(out *state.RoundReport, reason string, diffs []string) {
 // otherwise.
 func (r *roundRun) finish(ctx context.Context, out state.RoundReport) error {
 	s, rj := r.s, r.rj
+	// A step that the previous process left running before a restart and
+	// that this run did not reach again would stay running for good.
+	r.closeOpenSteps(nil)
 	next := 0
 	stale := !s.current(r.ref, rj.gen)
 	if out.FixCommit != "" && !stale {
@@ -957,16 +1002,18 @@ func (r *roundRun) finish(ctx context.Context, out state.RoundReport) error {
 		return nil
 	}
 	r.marker.Rounds = append(r.marker.Rounds, state.Round{N: rj.n, Scope: rj.scope, From: out.From, To: out.To,
-		Real: len(out.Fixed) + len(out.Reported), Fixed: len(out.Fixed), Fix: out.FixCommit})
+		Real: len(out.Fixed) + len(out.Reported), Fixed: len(out.Fixed), Fix: out.FixCommit, Partial: r.partial})
 	if next > 0 {
 		r.publish(ctx, out.FixCommit, next, "", false)
-		nj := roundJob{n: next, scope: state.ScopeCommit, commit: out.FixCommit, fixCommit: true, gen: rj.gen, effort: rj.effort}
+		nj := roundJob{n: next, scope: state.ScopeCommit, commit: out.FixCommit, fixCommit: true, gen: rj.gen, effort: rj.effort,
+			chainID: rj.chainID, chainStarted: rj.chainStarted}
 		s.record(r.ref, nj, r.log)
 		s.roundQueued(r.ref, nj.gen, nj.n, nj.scope)
 		s.queue.submit(r.ref, job{round: &nj, requestID: r.j.requestID})
 	} else {
 		r.marker.Status = state.ChainSuccess
 		r.publish(ctx, r.pr.HeadSHA, rj.n, "", false)
+		r.chainFinished(chainResult(out, r.marker))
 	}
 	r.log.Info("round done", "from", out.From, "to", out.To, "fixed", len(out.Fixed), "reported", len(out.Reported),
 		"fix_commit", out.FixCommit, "next", next, "status", r.marker.Status)
@@ -982,6 +1029,7 @@ func (r *roundRun) finish(ctx context.Context, out state.RoundReport) error {
 // use a fresh deadline because ctx may be the one that expired.
 func (r *roundRun) fail(stage string, err error) error {
 	if !r.s.current(r.ref, r.rj.gen) {
+		r.closeOpenSteps(err)
 		r.log.Info("round cancelled: a newer review replaced its chain", "stage", stage)
 		return nil
 	}
@@ -998,26 +1046,23 @@ func (r *roundRun) fail(stage string, err error) error {
 		// again on a fresh deadline, so the status leaves pending and a
 		// closed PR stays quiet.
 		if pr, m, _, rerr := r.s.readChain(side, r.f, r.ref, r.log); rerr == nil {
-			if pr.State != forge.StateOpen {
-				r.log.Info("round skipped: pr not open")
-				r.s.commandFailed(r.f, r.ref, r.j.cmd, "pr not open", r.log)
-				return nil
-			}
 			r.pr = withCIPipeline(pr, r.j.ci)
-			r.marker = state.Marker{Status: state.ChainRunning, Max: r.s.cfg.MaxRounds}
-			if m != nil {
-				r.marker.Max = m.Max
-				if r.rj.n > 1 {
-					r.marker.Rounds = m.Rounds
-				}
-			}
+			r.loadMarker(m)
 		}
+	}
+	// The PR is read first, so the finished events carry its branch and head.
+	r.closeOpenSteps(err)
+	if r.pr.HeadSHA != "" && r.pr.State != forge.StateOpen {
+		r.log.Info("round skipped: pr not open")
+		r.s.commandFailed(r.f, r.ref, r.j.cmd, "pr not open", r.log)
+		return nil
 	}
 	if r.pr.HeadSHA != "" {
 		r.marker.Status = state.ChainFailure
 		r.publish(side, r.pr.HeadSHA, r.rj.n, r.loc().Text("pending.failed"), false)
 	}
 	r.postFailureNotice(side, stage, err)
+	r.chainFinished(chainFailed(err))
 	// The notice is the one comment. The command keeps its reaction only.
 	r.s.commandReact(r.f, r.ref, r.j.cmd, forge.ReactionFailure, r.log)
 	return err
@@ -1156,13 +1201,7 @@ func (r *roundRun) readForFailure(parent context.Context) error {
 		return errPRNotOpen
 	}
 	r.pr = withCIPipeline(pr, r.j.ci)
-	r.marker = state.Marker{Status: state.ChainRunning, Max: r.s.cfg.MaxRounds}
-	if m != nil {
-		r.marker.Max = m.Max
-		if r.rj.n > 1 {
-			r.marker.Rounds = m.Rounds
-		}
-	}
+	r.loadMarker(m)
 	return nil
 }
 

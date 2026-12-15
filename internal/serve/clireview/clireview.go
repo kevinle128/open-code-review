@@ -243,6 +243,8 @@ func (r *Reviewer) runBatch(ctx context.Context, req review.Request, sel Selecti
 		Run:      run,
 		Grace:    r.Grace,
 		Getenv:   r.Getenv,
+
+		OnSession: req.OnSession,
 	})
 	if err != nil {
 		out.err = fmt.Errorf("%s review: %w", r.CLI.Name(), err)

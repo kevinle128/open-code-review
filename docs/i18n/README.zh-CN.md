@@ -196,6 +196,10 @@ ocr delegate rule src/main.go src/handler.go
 - [遥测](https://open-codereview.ai/docs/telemetry) —— OpenTelemetry 集成，用于可观测性
 - [FAQ](https://open-codereview.ai/docs/faq) —— 常见问题与故障排查
 
+## 事件
+
+`ocr serve` 可在每个评审与修复步骤向订阅方发送带签名的事件，并保存这些步骤的历史。订阅 API、事件约定和会话表见 [OCR events](../ocr-events.md)。
+
 ## 贡献
 
 感谢所有为本项目做出贡献的人。参见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md) 了解开发环境搭建、编码规范以及如何提交 Pull Request。
