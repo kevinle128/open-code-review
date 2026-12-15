@@ -211,6 +211,9 @@ func (r *roundRun) adoptRunning(name string) {
 		return
 	}
 	st.id, st.harness, st.started, st.open = sess.ID, sess.Harness, sess.StartedAt, true
+	if r.pr.SourceBranch == "" {
+		r.pr.SourceBranch = sess.Branch
+	}
 }
 
 // chainOutcome is the result of a chain and the reason for it.

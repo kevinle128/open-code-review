@@ -22,6 +22,7 @@ import (
 
 	"github.com/alibaba/open-code-review/internal/config/serveconfig"
 	"github.com/alibaba/open-code-review/internal/serve/events"
+	"github.com/alibaba/open-code-review/internal/serve/forge"
 	"github.com/alibaba/open-code-review/internal/serve/review"
 	"github.com/alibaba/open-code-review/internal/serve/state"
 )
@@ -370,6 +371,46 @@ func TestAResumedRoundThatFailsEarlyClosesTheStepLeftRunning(t *testing.T) {
 	}
 	if d := k.last("review.finished").Data; d["status"] != "failed" || d["harness"] != "Codex" {
 		t.Fatalf("review.finished %+v", d)
+	}
+}
+
+func TestAResumedRoundClosesTheFixStepItDoesNotReach(t *testing.T) {
+	cases := []struct {
+		name  string
+		state string
+		kinds []string
+	}{
+		{name: "no finding", state: forge.StateOpen,
+			kinds: []string{"review.started", "review.finished", "fix.finished", "chain.finished"}},
+		{name: "pr closed", state: forge.StateClosed, kinds: []string{"fix.finished"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, k := eventHarness(t)
+			ref := ghRef(14)
+			pr := openPR(ref, sha1)
+			pr.State = tc.state
+			h.gh.setPR(pr)
+			if _, err := h.events.BeginSession(events.Session{ID: stepSessionID("abc123abc123", 1, stepFix), ChainID: "abc123abc123",
+				Round: 1, Step: stepFix, Harness: "Claude Code", Branch: "feature"}); err != nil {
+				t.Fatal(err)
+			}
+			h.rev.set(func(context.Context, review.Request) (review.Result, error) { return review.Result{}, nil })
+			gen := h.srv.startChain(ref, 1, state.ScopeFull)
+			h.srv.process(ref, job{round: &roundJob{n: 1, scope: state.ScopeFull, gen: gen, chainID: "abc123abc123", chainStarted: h.clock}, requestID: "r"})
+			h.drain()
+			h.events.Deliver()
+			sess, _ := h.events.Session(stepSessionID("abc123abc123", 1, stepFix))
+			if sess.Status != events.SessionFailed {
+				t.Fatalf("fix row %+v", sess)
+			}
+			if got := k.kinds(); !slices.Equal(got, tc.kinds) {
+				t.Fatalf("kinds %v", got)
+			}
+			if e := k.last("fix.finished"); e.Raw["branch"] != "feature" || e.Data["status"] != "failed" {
+				t.Fatalf("fix.finished %+v", e)
+			}
+		})
 	}
 }
 

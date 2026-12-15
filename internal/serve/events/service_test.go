@@ -510,8 +510,11 @@ func TestOutboxKeepsFilesItCannotReadAndDropsBrokenOnes(t *testing.T) {
 	if svc.Pending() != 1 {
 		t.Fatalf("pending %d in a directory with glob characters", svc.Pending())
 	}
-	if err := os.Mkdir(filepath.Join(dir, "outbox", "unreadable.json"), 0o700); err != nil {
-		t.Fatal(err)
+	// A link to a directory is no directory entry to ReadDir, yet ReadFile
+	// fails on it, also for root.
+	unreadable := filepath.Join(dir, "outbox", "unreadable.json")
+	if err := os.Symlink(dir, unreadable); err != nil {
+		t.Skipf("symlink: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "outbox", "broken.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -521,5 +524,8 @@ func TestOutboxKeepsFilesItCannotReadAndDropsBrokenOnes(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "outbox", "broken.json")); !os.IsNotExist(err) {
 		t.Fatalf("broken file kept: %v", err)
+	}
+	if _, err := os.Lstat(unreadable); err != nil {
+		t.Fatalf("unreadable file dropped: %v", err)
 	}
 }

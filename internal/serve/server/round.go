@@ -429,9 +429,7 @@ func (s *Server) round(f forge.Forge, ref forge.PRRef, rj roundJob, j job, log *
 	// rerun is whether the queue runs this same round again. An automatic
 	// job that hit a moved head starts over through evaluate instead, so
 	// its round has ended like any other.
-	rerun := func() bool {
-		return errors.Is(err, errHeadMoved) && j.reruns < maxReruns && (j.cmd != nil || j.round != nil || j.ci != nil)
-	}
+	rerun := func() bool { return reruns(err, j) }
 	defer func() {
 		if !rerun() {
 			s.roundEnded(ref, rj.gen)
@@ -463,6 +461,12 @@ func (s *Server) round(f forge.Forge, ref forge.PRRef, rj roundJob, j job, log *
 		s.clearCheckpoints(ref, log)
 	}
 	return err
+}
+
+// reruns is whether the queue runs the round of j again after it ended
+// with err.
+func reruns(err error, j job) bool {
+	return errors.Is(err, errHeadMoved) && j.reruns < maxReruns && (j.cmd != nil || j.round != nil || j.ci != nil)
 }
 
 // record writes rj to the journal, so a restart or a crash before the round
@@ -510,6 +514,12 @@ func (s *Server) runRound(f forge.Forge, ref forge.PRRef, rj roundJob, j job, to
 	defer s.end(ref, rj.gen)
 	r := &roundRun{s: s, f: f, ref: ref, rj: rj, j: j, log: log, token: token}
 	err := r.run(ctx)
+	// A round that ends quietly, as for a closed PR, still closes the steps
+	// that the previous process left running. A round that runs again or
+	// resumes after the restart takes them over instead.
+	if !errors.Is(err, errShutdown) && !reruns(err, j) {
+		r.closeOpenSteps(err)
+	}
 	return r.partial, err
 }
 
@@ -975,6 +985,9 @@ func unfixed(out *state.RoundReport, reason string, diffs []string) {
 // otherwise.
 func (r *roundRun) finish(ctx context.Context, out state.RoundReport) error {
 	s, rj := r.s, r.rj
+	// A step that the previous process left running before a restart and
+	// that this run did not reach again would stay running for good.
+	r.closeOpenSteps(nil)
 	next := 0
 	stale := !s.current(r.ref, rj.gen)
 	if out.FixCommit != "" && !stale {
@@ -1025,7 +1038,6 @@ func (r *roundRun) fail(stage string, err error) error {
 	} else if ferr != nil {
 		err = ferr
 	}
-	r.closeOpenSteps(err)
 	r.log.Error("review round failed", "stage", stage, "error", err.Error())
 	side, cancel := r.s.sideContext()
 	defer cancel()
@@ -1034,14 +1046,16 @@ func (r *roundRun) fail(stage string, err error) error {
 		// again on a fresh deadline, so the status leaves pending and a
 		// closed PR stays quiet.
 		if pr, m, _, rerr := r.s.readChain(side, r.f, r.ref, r.log); rerr == nil {
-			if pr.State != forge.StateOpen {
-				r.log.Info("round skipped: pr not open")
-				r.s.commandFailed(r.f, r.ref, r.j.cmd, "pr not open", r.log)
-				return nil
-			}
 			r.pr = withCIPipeline(pr, r.j.ci)
 			r.loadMarker(m)
 		}
+	}
+	// The PR is read first, so the finished events carry its branch and head.
+	r.closeOpenSteps(err)
+	if r.pr.HeadSHA != "" && r.pr.State != forge.StateOpen {
+		r.log.Info("round skipped: pr not open")
+		r.s.commandFailed(r.f, r.ref, r.j.cmd, "pr not open", r.log)
+		return nil
 	}
 	if r.pr.HeadSHA != "" {
 		r.marker.Status = state.ChainFailure
