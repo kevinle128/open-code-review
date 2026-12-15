@@ -8,7 +8,6 @@ package checkout
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/url"
@@ -120,10 +119,10 @@ func (m *Manager) reset(i int) error {
 type workspace struct {
 	dir string
 	// Set by FetchBranch: the branch a fix commits on, the commit it starts
-	// from and a digest of the repository config when the agent run starts.
-	branch    string
-	start     string
-	configSum [sha256.Size]byte
+	// from and the repository config as the agent run starts.
+	branch string
+	start  string
+	config []byte
 }
 
 var _ review.Workspace = (*workspace)(nil)
