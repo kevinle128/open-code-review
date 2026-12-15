@@ -13,6 +13,7 @@ import (
 
 	"github.com/alibaba/open-code-review/internal/config/serveconfig"
 	"github.com/alibaba/open-code-review/internal/serve/events"
+	"github.com/alibaba/open-code-review/internal/serve/review"
 	"github.com/alibaba/open-code-review/internal/serve/state"
 )
 
@@ -180,6 +181,8 @@ func (r *roundRun) closeOpenSteps(err error) {
 	if r.s.events == nil {
 		return
 	}
+	r.adoptRunning(stepReview)
+	r.adoptRunning(stepFix)
 	status := events.StatusFailed
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errReviewBudget) || errors.Is(err, errFixBudget) {
 		status = events.StatusTimedOut
@@ -196,15 +199,31 @@ func (r *roundRun) closeOpenSteps(err error) {
 	}
 }
 
+// adoptRunning takes over the row of a step that the previous process left
+// running before a restart, when this run fails before it reaches the step.
+func (r *roundRun) adoptRunning(name string) {
+	st := r.step(name)
+	if st.open || r.rj.chainID == "" {
+		return
+	}
+	sess, ok := r.s.events.Session(stepSessionID(r.rj.chainID, r.rj.n, name))
+	if !ok || sess.Status != events.SessionRunning {
+		return
+	}
+	st.id, st.harness, st.started, st.open = sess.ID, sess.Harness, sess.StartedAt, true
+}
+
 // chainOutcome is the result of a chain and the reason for it.
 type chainOutcome struct{ result, reason string }
 
 // chainResult rates a chain that ended without a failure. It passed only
-// when the last review was not skipped, left no issue unfixed, and every
-// round fixed all the issues it judged real.
+// when the last review was not skipped as oversize, left no issue unfixed,
+// and every round reviewed all its files and fixed all the issues it judged
+// real. A review with no file left after the filters has nothing to review
+// and does not need a person.
 func chainResult(out state.RoundReport, m state.Marker) chainOutcome {
 	switch {
-	case out.Skipped:
+	case out.Skipped && out.Notice == review.NoticeOversize:
 		return chainOutcome{events.ResultNeedsPerson, "review_skipped"}
 	case out.Report != "":
 		return chainOutcome{events.ResultNeedsPerson, strings.ReplaceAll(out.Report, "-", "_")}
@@ -212,6 +231,9 @@ func chainResult(out state.RoundReport, m state.Marker) chainOutcome {
 		return chainOutcome{events.ResultNeedsPerson, "issues_left"}
 	}
 	for _, rd := range m.Rounds {
+		if rd.Partial {
+			return chainOutcome{events.ResultNeedsPerson, "partial_review"}
+		}
 		if rd.Real != rd.Fixed {
 			return chainOutcome{events.ResultNeedsPerson, "issues_left"}
 		}

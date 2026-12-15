@@ -609,7 +609,8 @@ func (l *loader) adminAddr(public string) string {
 	if v == "" {
 		return ""
 	}
-	if _, port, err := net.SplitHostPort(v); err != nil || port == "" {
+	// An empty host would bind every interface, which the admin API must not.
+	if host, port, err := net.SplitHostPort(v); err != nil || host == "" || port == "" {
 		l.fail("%s must be host:port", EnvAdminAddr)
 		return ""
 	} else if n, perr := strconv.Atoi(port); perr != nil || n < 1 || n > 65535 {

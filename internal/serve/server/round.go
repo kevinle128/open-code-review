@@ -144,10 +144,10 @@ func (s *Server) resumeRound(ref forge.PRRef, rj roundJob, pr forge.PR, m *state
 	if last.Fix == "" || last.Fix != pr.HeadSHA {
 		return rj
 	}
+	// The failed round already sent its events, chain.finished included, so
+	// the round that continues it starts a new chain id: the same ids would
+	// read as repeats to a receiver.
 	rj.n, rj.scope, rj.commit, rj.fixCommit = last.N+1, state.ScopeCommit, last.Fix, true
-	if m.ChainID != "" {
-		rj.chainID, rj.chainStarted = m.ChainID, unixNanoTime(m.ChainStarted)
-	}
 	c := s.chain(ref)
 	s.chainMu.Lock()
 	if c.gen == rj.gen {
@@ -989,7 +989,7 @@ func (r *roundRun) finish(ctx context.Context, out state.RoundReport) error {
 		return nil
 	}
 	r.marker.Rounds = append(r.marker.Rounds, state.Round{N: rj.n, Scope: rj.scope, From: out.From, To: out.To,
-		Real: len(out.Fixed) + len(out.Reported), Fixed: len(out.Fixed), Fix: out.FixCommit})
+		Real: len(out.Fixed) + len(out.Reported), Fixed: len(out.Fixed), Fix: out.FixCommit, Partial: r.partial})
 	if next > 0 {
 		r.publish(ctx, out.FixCommit, next, "", false)
 		nj := roundJob{n: next, scope: state.ScopeCommit, commit: out.FixCommit, fixCommit: true, gen: rj.gen, effort: rj.effort,

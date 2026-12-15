@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -81,6 +82,8 @@ func newService(t *testing.T, dir string) (*Service, *clock) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Windows cannot remove the temporary directory while the database is open.
+	t.Cleanup(svc.Close)
 	return svc, clk
 }
 
@@ -222,6 +225,7 @@ func TestPendingSurvivesRestart(t *testing.T) {
 	svc.Enqueue(sampleEvent(KindReviewStarted))
 	svc.Deliver()
 	rc.setStatus(200)
+	svc.Close()
 
 	again, clk := newService(t, dir)
 	if again.Pending() != 1 {
@@ -256,7 +260,7 @@ func TestSubscriptionFileIsPrivateAndHidesNothingStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", st.Mode())
 	}
 	sub, ok := svc.Subscription("plane:test")
@@ -408,6 +412,7 @@ func TestWorkerDeliversInTheBackground(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(svc.Close)
 	putSub(t, svc, rc.srv.URL, AllKinds...)
 	svc.Start()
 	svc.Enqueue(sampleEvent(KindReviewStarted))
@@ -454,5 +459,67 @@ func TestDeliveryKeepsEnqueueOrder(t *testing.T) {
 		if err := json.Unmarshal(rc.bodies[i], &got); err != nil || got.Kind != k {
 			t.Fatalf("delivery %d is %q, want %q", i, got.Kind, k)
 		}
+	}
+}
+
+func TestASubscriptionChangedDuringTheSendIsUsedForTheNextOne(t *testing.T) {
+	fresh := newReceiver(t, 200)
+	var svc *Service
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		putSub(t, svc, fresh.srv.URL, AllKinds...)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(old.Close)
+	svc, _ = newService(t, t.TempDir())
+	putSub(t, svc, old.URL, AllKinds...)
+	svc.Enqueue(sampleEvent(KindReviewStarted))
+	svc.Enqueue(sampleEvent(KindReviewFinished))
+	svc.Deliver()
+	// The second delivery of the pass already goes to the new URL; the
+	// refused one waits for the next pass instead of being dropped.
+	if fresh.count() != 1 || svc.Pending() != 1 {
+		t.Fatalf("fresh %d pending %d", fresh.count(), svc.Pending())
+	}
+	svc.Deliver()
+	if fresh.count() != 2 || svc.Pending() != 0 {
+		t.Fatalf("fresh %d pending %d", fresh.count(), svc.Pending())
+	}
+}
+
+func TestAnEventStoredAgainDuringTheSendIsKept(t *testing.T) {
+	var svc *Service
+	rc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		svc.Enqueue(sampleEvent(KindReviewStarted))
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(rc.Close)
+	svc, _ = newService(t, t.TempDir())
+	putSub(t, svc, rc.URL, AllKinds...)
+	svc.Enqueue(sampleEvent(KindReviewStarted))
+	svc.Deliver()
+	if svc.Pending() != 1 {
+		t.Fatalf("pending %d, want the newer delivery kept", svc.Pending())
+	}
+}
+
+func TestOutboxKeepsFilesItCannotReadAndDropsBrokenOnes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data[1]")
+	svc, _ := newService(t, dir)
+	putSub(t, svc, "http://127.0.0.1:1/hook", AllKinds...)
+	svc.Enqueue(sampleEvent(KindReviewStarted))
+	if svc.Pending() != 1 {
+		t.Fatalf("pending %d in a directory with glob characters", svc.Pending())
+	}
+	if err := os.Mkdir(filepath.Join(dir, "outbox", "unreadable.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "outbox", "broken.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if svc.Pending() != 1 {
+		t.Fatalf("pending %d", svc.Pending())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "outbox", "broken.json")); !os.IsNotExist(err) {
+		t.Fatalf("broken file kept: %v", err)
 	}
 }

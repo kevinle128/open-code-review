@@ -226,6 +226,17 @@ func TestChainResults(t *testing.T) {
 			h.ws.set(func(w *fakeWorkspaces) { w.pushErr = errors.New("remote rejected: protected branch") })
 		}, result: "needs_person", reason: "push"},
 		{name: "oversize review skipped", tweak: func(h *harness) { h.rev.set(skipped) }, result: "needs_person", reason: "review_skipped"},
+		{name: "no file left after the filters", tweak: func(h *harness) {
+			h.rev.set(func(context.Context, review.Request) (review.Result, error) {
+				return review.Result{Terminal: review.TerminalSkipped}, nil
+			})
+		}, result: "passed"},
+		{name: "partial review", tweak: func(h *harness) {
+			h.rev.set(func(context.Context, review.Request) (review.Result, error) {
+				return review.Result{Terminal: review.TerminalPartial,
+					Coverage: review.Coverage{Total: 2, Reviewed: 1, Failed: []review.FailedItem{{Path: "b.go", Class: "timeout"}}}}, nil
+			})
+		}, result: "needs_person", reason: "partial_review"},
 		{name: "review failed", tweak: func(h *harness) {
 			h.rev.set(func(context.Context, review.Request) (review.Result, error) {
 				return review.Result{}, errors.New("codex: exited with code 1 token=ghp_abcdefghijklmnopqrstuvwxyz0123456789")
@@ -337,6 +348,31 @@ func TestResumedRoundSendsTheSameEventIds(t *testing.T) {
 	}
 }
 
+func TestAResumedRoundThatFailsEarlyClosesTheStepLeftRunning(t *testing.T) {
+	h, k := eventHarness(t)
+	ref := ghRef(13)
+	h.gh.setPR(openPR(ref, sha1))
+	if _, err := h.events.BeginSession(events.Session{ID: stepSessionID("abc123abc123", 1, stepReview), ChainID: "abc123abc123",
+		Round: 1, Step: stepReview, Harness: "Codex"}); err != nil {
+		t.Fatal(err)
+	}
+	h.ws.set(func(w *fakeWorkspaces) { w.acquireErr = errors.New("disk full") })
+	gen := h.srv.startChain(ref, 1, state.ScopeFull)
+	h.srv.process(ref, job{round: &roundJob{n: 1, scope: state.ScopeFull, gen: gen, chainID: "abc123abc123", chainStarted: h.clock}, requestID: "r"})
+	h.drain()
+	h.events.Deliver()
+	rows, _ := h.events.ChainSessions("abc123abc123")
+	if len(rows) != 1 || rows[0].Status != events.SessionFailed {
+		t.Fatalf("rows %+v", rows)
+	}
+	if got := k.kinds(); !slices.Equal(got, []string{"review.finished", "chain.finished"}) {
+		t.Fatalf("kinds %v", got)
+	}
+	if d := k.last("review.finished").Data; d["status"] != "failed" || d["harness"] != "Codex" {
+		t.Fatalf("review.finished %+v", d)
+	}
+}
+
 func TestEachReviewCommandStartsANewChainID(t *testing.T) {
 	h, k := eventHarness(t)
 	ref := ghRef(11)
@@ -355,14 +391,14 @@ func TestEachReviewCommandStartsANewChainID(t *testing.T) {
 	}
 }
 
-func TestAFailedChainContinuesWithItsChainID(t *testing.T) {
+func TestAFailedChainContinuesWithANewChainID(t *testing.T) {
 	h := newHarness(t)
 	ref := glRef(12)
 	m := state.Marker{Status: state.ChainFailure, Max: 3, ChainID: "def456def456", ChainStarted: 1_700_000_000_000_000_000,
 		Rounds: []state.Round{{N: 1, Scope: state.ScopeFull, To: sha1, Real: 1, Fixed: 1, Fix: fixSHA(1)}}}
 	pr := openPR(ref, fixSHA(1))
 	rj := h.srv.resumeRound(ref, roundJob{n: 1, scope: state.ScopeFull, gen: h.srv.startChain(ref, 1, state.ScopeFull)}, pr, &m, h.srv.log)
-	if rj.n != 2 || rj.chainID != "def456def456" || rj.chainStarted.UnixNano() != 1_700_000_000_000_000_000 {
+	if rj.n != 2 || rj.chainID != "" || !rj.chainStarted.IsZero() {
 		t.Fatalf("resumed %+v", rj)
 	}
 }

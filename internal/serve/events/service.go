@@ -60,6 +60,9 @@ type Service struct {
 	// sessMu makes the read and write of one session row a single step.
 	sessMu sync.Mutex
 
+	// deliverMu keeps a manual Deliver from sending what the worker sends.
+	deliverMu sync.Mutex
+
 	mu   sync.Mutex
 	subs map[string]storedSubscription
 	// seq orders deliveries: it is the clock-free order of Enqueue calls.
@@ -170,13 +173,30 @@ func contains(list []string, v string) bool {
 }
 
 func (s *Service) loadOutboxLocked() []delivery {
-	files, _ := filepath.Glob(filepath.Join(s.dir, "outbox", "*.json"))
-	out := make([]delivery, 0, len(files))
-	for _, f := range files {
+	dir := filepath.Join(s.dir, "outbox")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		s.log.Error("read event outbox", "error", err.Error())
+		return nil
+	}
+	out := make([]delivery, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		f := filepath.Join(dir, e.Name())
 		b, err := os.ReadFile(f)
+		if err != nil {
+			// A read can fail for a moment, as when no file descriptor is
+			// free; the delivery stays for the next pass.
+			if !errors.Is(err, os.ErrNotExist) {
+				s.log.Warn("read delivery file", "file", e.Name(), "error", err.Error())
+			}
+			continue
+		}
 		var d delivery
-		if err != nil || json.Unmarshal(b, &d) != nil {
-			s.log.Warn("drop unreadable delivery file", "file", filepath.Base(f))
+		if json.Unmarshal(b, &d) != nil {
+			s.log.Warn("drop unreadable delivery file", "file", e.Name())
 			_ = os.Remove(f)
 			continue
 		}
@@ -258,24 +278,69 @@ func (s *Service) Deliver() {
 	if s == nil {
 		return
 	}
+	s.deliverMu.Lock()
+	defer s.deliverMu.Unlock()
 	for _, t := range s.due() {
 		if s.ctx.Err() != nil {
 			return
 		}
-		s.attempt(t)
+		if cur, ok := s.current(t); ok {
+			s.attempt(cur)
+		}
 	}
+}
+
+// current rereads a due delivery and its subscription right before the send:
+// an earlier send of the same pass can take seconds, in which the
+// subscription may change or go and the event may be stored again.
+func (s *Service) current(t target) (target, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub, ok := s.subs[t.d.Consumer]
+	if !ok {
+		return t, false
+	}
+	if d, ok := readDelivery(t.d.path); !ok || d.Seq != t.d.Seq {
+		return t, false
+	}
+	t.url, t.secret = sub.URL, sub.Secret
+	return t, true
+}
+
+func readDelivery(path string) (delivery, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return delivery{}, false
+	}
+	var d delivery
+	if json.Unmarshal(b, &d) != nil {
+		return delivery{}, false
+	}
+	d.path = path
+	return d, true
 }
 
 func (s *Service) attempt(t target) {
 	status, err := s.send(t)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, statErr := os.Stat(t.d.path); statErr != nil {
-		return // the subscription was deleted while the request ran
+	// While the request ran, the subscription may have been deleted or the
+	// event stored again as a newer delivery in the same file.
+	sub, ok := s.subs[t.d.Consumer]
+	if d, found := readDelivery(t.d.path); !ok || !found || d.Seq != t.d.Seq {
+		return
 	}
 	switch {
 	case err == nil && status >= 200 && status < 300:
 		_ = os.Remove(t.d.path)
+	case sub.URL != t.url || sub.Secret != t.secret:
+		// The failure came from the old URL or secret: send again at once
+		// with the new ones.
+		t.d.NextAt = s.now()
+		b, _ := json.Marshal(t.d)
+		if werr := writeFileAtomic(t.d.path, b); werr != nil {
+			s.log.Error("update event delivery", "event", t.d.EventID, "error", werr.Error())
+		}
 	case err == nil && status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests:
 		s.log.Warn("event delivery dropped: the receiver refused it", "event", t.d.EventID, "consumer", t.d.Consumer, "status", status)
 		_ = os.Remove(t.d.path)

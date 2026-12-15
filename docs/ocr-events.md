@@ -215,12 +215,12 @@ started on; the pushed commit is `commitSha`.
 
 `result`:
 
-- `passed`: the chain ended with a success, the last review was not skipped, the last round has no issue left, and every
-  round fixed all the issues it judged real. `reason` is empty.
+- `passed`: the chain ended with a success, the last review was not skipped as oversize, the last round has no issue
+  left, and every round reviewed all its files and fixed all the issues it judged real. `reason` is empty.
 - `needs_person`: the chain ended but a person has to act. `reason` is one of `review_skipped` (oversize PR),
   `limit` (round limit passed with findings left), `engine` (no fixer), `fork`, `push` (the fix could not be pushed),
   `no_edit` (the fix changed no file), `moved` (the branch moved and the fix conflicts), `issues_left` (Verify reported
-  issues it did not fix).
+  issues it did not fix), `partial_review` (some files of a round could not be reviewed).
 - `failed`: a round failed. `reason` is the public error text (secrets removed, one line, at most 300 characters).
 
 `headSha` in `data` is the head the result applies to. A stale round (a newer review replaced its chain) sends its step

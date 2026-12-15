@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -77,8 +78,11 @@ func TestAdminSubscriptionLifecycle(t *testing.T) {
 		t.Fatalf("get unknown %d", rec.Code)
 	}
 	st, err := os.Stat(filepath.Join(dir, "subscriptions.json"))
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("file %v %v", st, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", st.Mode())
 	}
 	for i := 0; i < 2; i++ {
 		if rec = do(t, h, "DELETE", "/api/subscriptions/plane:vtc:game", "t", ""); rec.Code != 204 {

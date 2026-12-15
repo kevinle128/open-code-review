@@ -195,7 +195,8 @@ func serveMain(ctx context.Context, env serveEnv) error {
 		return err
 	}
 	evs.Start()
-	serveErr := make(chan error, 1)
+	// One slot per server, so the one that exits last never blocks.
+	serveErr := make(chan error, 2)
 	go func() { serveErr <- httpSrv.Serve(ln) }()
 	var adminSrv *http.Server
 	if adminLn != nil {

@@ -414,14 +414,16 @@ func TestLoad_AdminListener(t *testing.T) {
 	if err != nil || c.AdminToken != "from-file" || c.AdminAddr != "" {
 		t.Fatalf("file token %+v %v", c, err)
 	}
+	secret := "admin-secret-value"
 	for name, e := range map[string]map[string]string{
-		"no port":       {EnvAdminAddr: "100.88.18.71"},
-		"same listener": {EnvAdminAddr: DefaultAddr},
-		"bad port":      {EnvAdminAddr: "127.0.0.1:x"},
+		"no host":       {EnvAdminAddr: ":3013", EnvAdminToken: secret},
+		"no port":       {EnvAdminAddr: "100.88.18.71", EnvAdminToken: secret},
+		"same listener": {EnvAdminAddr: DefaultAddr, EnvAdminToken: secret},
+		"bad port":      {EnvAdminAddr: "127.0.0.1:x", EnvAdminToken: secret},
 	} {
 		if _, err := Load(env(e), files(nil)); err == nil {
 			t.Errorf("%s: accepted", name)
-		} else if strings.Contains(err.Error(), "tok") {
+		} else if strings.Contains(err.Error(), secret) {
 			t.Errorf("%s: error quotes a secret", name)
 		}
 	}

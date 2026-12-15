@@ -45,6 +45,8 @@ type Round struct {
 	Real  int    `json:"real"`
 	Fixed int    `json:"fixed"`
 	Fix   string `json:"fix"`
+	// Partial is set when some files of the round could not be reviewed.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // Marker is the chain state kept inside the sticky summary. Max is the
