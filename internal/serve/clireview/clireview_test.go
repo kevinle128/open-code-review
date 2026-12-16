@@ -380,7 +380,7 @@ func TestPromptAsksForAnEmptyPathOnPRLevelFindings(t *testing.T) {
 func TestBuildPromptPointsToRepositoryInstructions(t *testing.T) {
 	p := buildPrompt("skill", "/in", Selection{}, batch{count: 1}, false)
 	for _, want := range []string{
-		"`CLAUDE.md`, `AGENTS.md` and the `README.md` sections they point to",
+		"`AGENTS.md` or `CLAUDE.md`, and `README.md`, at the repository root and in the directories of the changed files, when present",
 		"Do not run `gh`, `glab`, `git push`, `curl` or any other network command. Do not edit, create or delete files.",
 	} {
 		if !strings.Contains(p, want) {

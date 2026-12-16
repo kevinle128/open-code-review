@@ -109,3 +109,24 @@ func TestRepoInstructionsNeverReadsOutsideTheCheckout(t *testing.T) {
 		t.Fatalf("read outside the checkout: %q", got)
 	}
 }
+
+func TestRepoInstructionsAddsReadmeAfterTheInstructionFile(t *testing.T) {
+	repo := t.TempDir()
+	writeRepoFile(t, repo, "AGENTS.md", "root rules")
+	writeRepoFile(t, repo, "README.md", "root readme")
+	writeRepoFile(t, repo, "pkg/README.md", "pkg readme")
+	got := RepoInstructions(repo, []string{"pkg/a.go"}, 0)
+	r, rr, pr := strings.Index(got, "root rules"), strings.Index(got, "## `README.md`\n\nroot readme"), strings.Index(got, "## `pkg/README.md`\n\npkg readme")
+	if r < 0 || rr < 0 || pr < 0 || !(r < rr && rr < pr) {
+		t.Fatalf("order rules=%d readme=%d pkg readme=%d in %q", r, rr, pr, got)
+	}
+}
+
+func TestRepoInstructionsReadsAReadmeAlone(t *testing.T) {
+	repo := t.TempDir()
+	writeRepoFile(t, repo, "README.md", "build with mvn")
+	got := RepoInstructions(repo, nil, 0)
+	if !strings.Contains(got, "# Repository instructions") || !strings.Contains(got, "## `README.md`\n\nbuild with mvn") {
+		t.Fatalf("got %q", got)
+	}
+}
