@@ -34,6 +34,7 @@ func TestLoad_SandboxSettings(t *testing.T) {
 			ImageGo:      "golang:1.26-bookworm",
 			ImageDotnet:  "mcr.microsoft.com/dotnet/sdk:10.0",
 			ImageRust:    DefaultSandboxImages[ImageRust],
+			ImageJava:    DefaultSandboxImages[ImageJava],
 			ImageNode:    "registry.example.com/node@sha256:abc",
 			ImagePython:  DefaultSandboxImages[ImagePython],
 			ImageDefault: DefaultSandboxImages[ImageDefault],

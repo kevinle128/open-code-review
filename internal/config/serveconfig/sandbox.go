@@ -54,6 +54,7 @@ const (
 	ImageGo      = "GO"
 	ImageDotnet  = "DOTNET"
 	ImageRust    = "RUST"
+	ImageJava    = "JAVA"
 	ImageNode    = "NODE"
 	ImagePython  = "PYTHON"
 	ImageDefault = "DEFAULT"
@@ -65,6 +66,7 @@ var DefaultSandboxImages = map[string]string{
 	ImageGo:      "golang:1-bookworm",
 	ImageDotnet:  "mcr.microsoft.com/dotnet/sdk:9.0",
 	ImageRust:    "rust:1-bookworm",
+	ImageJava:    "maven:3-eclipse-temurin-17",
 	ImageNode:    "node:22-bookworm",
 	ImagePython:  "python:3.12-bookworm",
 	ImageDefault: "buildpack-deps:bookworm",

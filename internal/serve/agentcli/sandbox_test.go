@@ -197,7 +197,8 @@ func TestSandboxRunsCodexReviewInAContainer(t *testing.T) {
 		"PATH=" + filepath.Join(f.cache, "cargo", "bin") + ":" + sandboxPath,
 		"GOMODCACHE=" + filepath.Join(f.cache, "go", "mod"), "GOFLAGS=-modcacherw",
 		"npm_config_cache=" + filepath.Join(f.cache, "npm"), "NUGET_PACKAGES=" + filepath.Join(f.cache, "nuget"),
-		"CARGO_HOME=" + filepath.Join(f.cache, "cargo"), "PIP_CACHE_DIR=" + filepath.Join(f.cache, "pip")} {
+		"CARGO_HOME=" + filepath.Join(f.cache, "cargo"), "PIP_CACHE_DIR=" + filepath.Join(f.cache, "pip"),
+		"MAVEN_OPTS=-Dmaven.repo.local=" + filepath.Join(f.cache, "maven", "repository")} {
 		if !strings.Contains(env, want+"\n") {
 			t.Errorf("container env misses %s", want)
 		}
@@ -383,7 +384,7 @@ func TestSandboxInitSweepsLeftoverContainers(t *testing.T) {
 }
 
 func TestDetectImage(t *testing.T) {
-	im := Images{Go: "go", Dotnet: "dotnet", Rust: "rust", Node: "node", Python: "python", Default: "default"}
+	im := Images{Go: "go", Dotnet: "dotnet", Rust: "rust", Java: "java", Node: "node", Python: "python", Default: "default"}
 	cases := []struct {
 		name  string
 		files []string
@@ -396,6 +397,10 @@ func TestDetectImage(t *testing.T) {
 		{"global.json", []string{"global.json"}, "dotnet"},
 		{"cargo", []string{"Cargo.toml"}, "rust"},
 		{"node", []string{"package.json"}, "node"},
+		{"maven", []string{"pom.xml"}, "java"},
+		{"gradle", []string{"svc/build.gradle.kts"}, "java"},
+		{"java wins over node", []string{"web/package.json", "pom.xml"}, "java"},
+		{"rust wins over java", []string{"pom.xml", "Cargo.toml"}, "rust"},
 		{"pyproject", []string{"pyproject.toml"}, "python"},
 		{"requirements", []string{"svc/requirements.txt"}, "python"},
 		{"go wins over node", []string{"package.json", "backend/go.mod"}, "go"},
