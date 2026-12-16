@@ -118,8 +118,8 @@ type CLIConfig struct {
 	// AgyGatewayURL is the LLM gateway agy sends its model requests to.
 	// It holds a key, so it is never printed or put in an error.
 	AgyGatewayURL string
-	// MaxInstructionBytes caps the AGENTS.md or CLAUDE.md text that goes
-	// into an agy prompt.
+	// MaxInstructionBytes caps the repository instruction text (AGENTS.md
+	// or CLAUDE.md, and README.md) that goes into an agy prompt.
 	MaxInstructionBytes int
 
 	BatchLines       int

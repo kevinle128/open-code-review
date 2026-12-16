@@ -22,11 +22,15 @@ const DefaultMaxInstructionBytes = 32 << 10
 // file wins.
 var instructionFiles = []string{"AGENTS.md", "CLAUDE.md"}
 
+// readmeFile is read in each directory next to the instruction file: many
+// repositories keep their build and test rules only in the README.
+const readmeFile = "README.md"
+
 // RepoInstructions returns the instruction files of the checkout at repo as
 // prompt text: the files of the repository root and of every parent
 // directory of the changed files, each labelled with its repository path
 // and put in order from the root down. A directory contributes AGENTS.md,
-// or CLAUDE.md when it has no AGENTS.md. Only regular files inside the
+// or CLAUDE.md when it has no AGENTS.md, and then its README.md. Only regular files inside the
 // checkout are read; a link is skipped. The text is cut at max bytes (zero
 // means DefaultMaxInstructionBytes) and a cut is marked. The result is
 // empty when no file exists.
@@ -41,16 +45,20 @@ func RepoInstructions(repo string, changed []string, max int) string {
 	defer root.Close()
 
 	var b strings.Builder
+	add := func(rel string) bool {
+		body, ok := readInstruction(root, rel, max)
+		if ok {
+			fmt.Fprintf(&b, "\n## `%s`\n\n%s\n", rel, body)
+		}
+		return ok
+	}
 	for _, dir := range instructionDirs(changed) {
 		for _, name := range instructionFiles {
-			rel := path.Join(dir, name)
-			body, ok := readInstruction(root, rel, max)
-			if !ok {
-				continue
+			if add(path.Join(dir, name)) {
+				break
 			}
-			fmt.Fprintf(&b, "\n## `%s`\n\n%s\n", rel, body)
-			break
 		}
+		add(path.Join(dir, readmeFile))
 	}
 	if b.Len() == 0 {
 		return ""
