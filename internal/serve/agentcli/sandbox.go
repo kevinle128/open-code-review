@@ -35,6 +35,11 @@ const sandboxPath = "/usr/local/go/bin:/go/bin:/usr/local/cargo/bin:/opt/java/op
 // cacheLangs are the toolchain cache directories under the cache root.
 var cacheLangs = []string{"go", "npm", "nuget", "cargo", "pip", "maven"}
 
+// mavenCache is where the maven cache is mounted in the container. The mvn
+// script expands MAVEN_OPTS unquoted, so a host cache path with a space
+// would split the repository property into several JVM arguments.
+const mavenCache = "/var/cache/ocr-maven"
+
 // dockerEnvKeys are the service variables the docker client may see. The
 // container gets its environment from an env file instead, so nothing here
 // reaches the CLI.
@@ -48,9 +53,11 @@ type Images struct {
 	Go, Dotnet, Rust, Java, Node, Python, Default string
 }
 
-// Mount is a host path bound into the container at the same path.
+// Mount is a host path bound into the container at Target, or at the same
+// path when Target is empty.
 type Mount struct {
 	Path     string
+	Target   string
 	ReadOnly bool
 }
 
@@ -240,7 +247,11 @@ func (s *Sandbox) runArgs(inv Invocation, p Process, name, image string) ([]stri
 		if strings.Contains(m.Path, ",") {
 			return nil, fmt.Errorf("sandbox mount %q contains a comma", m.Path)
 		}
-		opt := "type=bind,source=" + m.Path + ",target=" + m.Path
+		target := m.Path
+		if m.Target != "" {
+			target = m.Target
+		}
+		opt := "type=bind,source=" + m.Path + ",target=" + target
 		if m.ReadOnly {
 			opt += ",readonly"
 		}
@@ -261,7 +272,11 @@ func (s *Sandbox) mounts(inv Invocation) []Mount {
 		}
 	}
 	for _, l := range cacheLangs {
-		ms = append(ms, Mount{Path: filepath.Join(s.CacheDir, l)})
+		m := Mount{Path: filepath.Join(s.CacheDir, l)}
+		if l == "maven" {
+			m.Target = mavenCache
+		}
+		ms = append(ms, m)
 	}
 	return ms
 }
@@ -294,7 +309,7 @@ func (s *Sandbox) containerEnv(env []string) []string {
 		"NUGET_PACKAGES="+c("nuget"),
 		"CARGO_HOME="+c("cargo"),
 		"PIP_CACHE_DIR="+c("pip"),
-		"MAVEN_OPTS=-Dmaven.repo.local="+filepath.Join(c("maven"), "repository"),
+		"MAVEN_OPTS=-Dmaven.repo.local="+mavenCache+"/repository",
 	)
 }
 

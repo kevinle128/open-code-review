@@ -672,7 +672,7 @@ the container as on the host:
 | Claude: `OCR_SERVE_CLAUDE_SETTINGS` | read-only; the run home holds the copy with only `env`, `model` and `advisorModel` |
 | Claude: copy of `OCR_SERVE_CLAUDE_CREDENTIALS`, the directory `$OCR_SERVE_DATA_DIR/claude-login` (mode 700), when the file exists | read-only; the run home links `.credentials.json` to the copy there; a login the run refreshes is written back to the host file by the service. The host login file and `~/.claude` are not mounted. The service refreshes the copy from the host file before each Claude run and every 30 seconds, by temp file and rename, so a login that the renewing tool replaces during a run reaches the running container |
 | agy: `OCR_SERVE_AGY_TOKEN` (the token file only), when set | read-write, so a token refresh reaches the host; linked from the run home. With `OCR_SERVE_AGY_GATEWAY_URL` and no token, nothing of the host `~/.gemini` is mounted |
-| `$OCR_SERVE_DATA_DIR/cache/{go,npm,nuget,cargo,pip,maven}` | read-write toolchain caches |
+| `$OCR_SERVE_DATA_DIR/cache/{go,npm,nuget,cargo,pip,maven}` | read-write toolchain caches; `maven` is mounted at `/var/cache/ocr-maven`, since the `mvn` script splits `MAVEN_OPTS` on spaces |
 | `<run dir>/passwd`, `<run dir>/group` at `/etc/passwd`, `/etc/group` | read-only; give the service uid a user name, which some tools look up |
 
 The container gets the CLI environment of a run without the sandbox
@@ -680,7 +680,7 @@ The container gets the CLI environment of a run without the sandbox
 locale, CA and proxy variables), a `PATH` that covers the image toolchains,
 and the caches: `GOMODCACHE`, `GOCACHE`, `GOFLAGS=-modcacherw` (the module
 cache stays deletable), `npm_config_cache`, `NUGET_PACKAGES`, `CARGO_HOME`,
-`PIP_CACHE_DIR` and `MAVEN_OPTS` (`-Dmaven.repo.local` under the cache). The caches are plain directories owned by the service
+`PIP_CACHE_DIR` and `MAVEN_OPTS` (`-Dmaven.repo.local=/var/cache/ocr-maven/repository`). The caches are plain directories owned by the service
 user, so repeated runs are fast and need no `chown`. The values go through
 an env file, not the command line.
 
