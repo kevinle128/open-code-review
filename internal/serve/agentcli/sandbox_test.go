@@ -181,7 +181,11 @@ func TestSandboxRunsCodexReviewInAContainer(t *testing.T) {
 	}
 	for _, l := range cacheLangs {
 		c := filepath.Join(f.cache, l)
-		wantMounts = append(wantMounts, "type=bind,source="+c+",target="+c)
+		target := c
+		if l == "maven" {
+			target = mavenCache
+		}
+		wantMounts = append(wantMounts, "type=bind,source="+c+",target="+target)
 	}
 	if strings.Join(mounts, "\n") != strings.Join(wantMounts, "\n") {
 		t.Fatalf("mounts\n%s\nwant\n%s", strings.Join(mounts, "\n"), strings.Join(wantMounts, "\n"))
@@ -197,7 +201,8 @@ func TestSandboxRunsCodexReviewInAContainer(t *testing.T) {
 		"PATH=" + filepath.Join(f.cache, "cargo", "bin") + ":" + sandboxPath,
 		"GOMODCACHE=" + filepath.Join(f.cache, "go", "mod"), "GOFLAGS=-modcacherw",
 		"npm_config_cache=" + filepath.Join(f.cache, "npm"), "NUGET_PACKAGES=" + filepath.Join(f.cache, "nuget"),
-		"CARGO_HOME=" + filepath.Join(f.cache, "cargo"), "PIP_CACHE_DIR=" + filepath.Join(f.cache, "pip")} {
+		"CARGO_HOME=" + filepath.Join(f.cache, "cargo"), "PIP_CACHE_DIR=" + filepath.Join(f.cache, "pip"),
+		"MAVEN_OPTS=-Dmaven.repo.local=/var/cache/ocr-maven/repository"} {
 		if !strings.Contains(env, want+"\n") {
 			t.Errorf("container env misses %s", want)
 		}
@@ -341,6 +346,28 @@ func TestSandboxRejectsACommaMount(t *testing.T) {
 	}
 }
 
+func TestSandboxMavenCacheIgnoresSpacesInTheDataDir(t *testing.T) {
+	sb := &Sandbox{CacheDir: "/srv/ocr data/cache"}
+	var opts string
+	for _, kv := range sb.containerEnv(nil) {
+		if v, ok := strings.CutPrefix(kv, "MAVEN_OPTS="); ok {
+			opts = v
+		}
+	}
+	if opts != "-Dmaven.repo.local="+mavenCache+"/repository" {
+		t.Fatalf("MAVEN_OPTS %q", opts)
+	}
+	found := false
+	for _, m := range sb.mounts(Invocation{RepoDir: "/repo", Run: &RunDir{Dir: "/run"}}) {
+		if m.Path == "/srv/ocr data/cache/maven" {
+			found = m.Target == mavenCache
+		}
+	}
+	if !found {
+		t.Fatal("maven cache is not mounted at the fixed container path")
+	}
+}
+
 func TestSandboxInitSweepsLeftoverContainers(t *testing.T) {
 	f := newSandboxFixture(t)
 	for _, l := range cacheLangs {
@@ -383,7 +410,7 @@ func TestSandboxInitSweepsLeftoverContainers(t *testing.T) {
 }
 
 func TestDetectImage(t *testing.T) {
-	im := Images{Go: "go", Dotnet: "dotnet", Rust: "rust", Node: "node", Python: "python", Default: "default"}
+	im := Images{Go: "go", Dotnet: "dotnet", Rust: "rust", Java: "java", Node: "node", Python: "python", Default: "default"}
 	cases := []struct {
 		name  string
 		files []string
@@ -396,6 +423,10 @@ func TestDetectImage(t *testing.T) {
 		{"global.json", []string{"global.json"}, "dotnet"},
 		{"cargo", []string{"Cargo.toml"}, "rust"},
 		{"node", []string{"package.json"}, "node"},
+		{"maven", []string{"pom.xml"}, "java"},
+		{"gradle", []string{"svc/build.gradle.kts"}, "java"},
+		{"java wins over node", []string{"web/package.json", "pom.xml"}, "java"},
+		{"rust wins over java", []string{"pom.xml", "Cargo.toml"}, "rust"},
 		{"pyproject", []string{"pyproject.toml"}, "python"},
 		{"requirements", []string{"svc/requirements.txt"}, "python"},
 		{"go wins over node", []string{"package.json", "backend/go.mod"}, "go"},

@@ -186,7 +186,7 @@ func buildSandbox(ctx context.Context, cfg *serveconfig.Config, log *slog.Logger
 		Memory: cfg.Sandbox.Memory, CPUs: cfg.Sandbox.CPUs, AddHosts: cfg.Sandbox.AddHosts,
 		Images: agentcli.Images{
 			Go: im[serveconfig.ImageGo], Dotnet: im[serveconfig.ImageDotnet], Rust: im[serveconfig.ImageRust],
-			Node: im[serveconfig.ImageNode], Python: im[serveconfig.ImagePython], Default: im[serveconfig.ImageDefault],
+			Java: im[serveconfig.ImageJava], Node: im[serveconfig.ImageNode], Python: im[serveconfig.ImagePython], Default: im[serveconfig.ImageDefault],
 		},
 		CacheDir: filepath.Join(cfg.DataDir, "cache"),
 		Mounts:   []agentcli.Mount{{Path: cfg.CLI.SkillDir, ReadOnly: true}},
