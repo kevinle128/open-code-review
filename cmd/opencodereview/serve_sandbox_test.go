@@ -37,7 +37,7 @@ printf '%s\n' "$@" > $rec/run-args
 shift
 while [ $# -gt 0 ]; do
   case "$1" in
-  --rm|-i|--init) shift ;;
+  --rm|-i|--init|--entrypoint=) shift ;;
   --env-file) envf=$2; shift 2 ;;
   -w) wd=$2; shift 2 ;;
   -*) shift 2 ;;

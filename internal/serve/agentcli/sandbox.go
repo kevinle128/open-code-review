@@ -232,7 +232,10 @@ func (s *Sandbox) runArgs(inv Invocation, p Process, name, image string) ([]stri
 		"--user", strconv.Itoa(s.UID) + ":" + strconv.Itoa(s.GID),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "1024", "--memory", s.Memory, "--cpus", s.CPUs,
-		"--network", network, "-w", p.Dir, "--env-file", envFile}
+		"--network", network, "-w", p.Dir, "--env-file", envFile,
+		// An image entrypoint can print to stdout before the CLI starts (the maven
+		// image warns there when the user is not root), which breaks the JSON result.
+		"--entrypoint="}
 	for _, h := range s.AddHosts {
 		args = append(args, "--add-host", h)
 	}
