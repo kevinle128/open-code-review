@@ -42,7 +42,7 @@ printf '%s\n' "$@" > $rec/run-args
 shift
 while [ $# -gt 0 ]; do
   case "$1" in
-  --rm|-i|--init) shift ;;
+  --rm|-i|--init|--entrypoint=) shift ;;
   --env-file) envf=$2; shift 2 ;;
   -w) wd=$2; shift 2 ;;
   -*) shift 2 ;;
@@ -163,7 +163,7 @@ func TestSandboxRunsCodexReviewInAContainer(t *testing.T) {
 	head := strings.Join(runArgs[:end], " ")
 	wantHead := "run --rm -i --name " + name + " --init --user 1000:1001 --cap-drop ALL --security-opt no-new-privileges" +
 		" --pids-limit 1024 --memory 6g --cpus 4 --network bridge -w " + f.repo +
-		" --env-file " + filepath.Join(f.run.Dir, "sandbox.env")
+		" --env-file " + filepath.Join(f.run.Dir, "sandbox.env") + " --entrypoint="
 	if head != wantHead {
 		t.Fatalf("run args\n%s\nwant\n%s", head, wantHead)
 	}
